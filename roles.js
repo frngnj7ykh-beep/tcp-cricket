@@ -292,7 +292,7 @@
         manageBtn = document.createElement('button');
         manageBtn.id = 'tcpr-manage-btn';
         manageBtn.type = 'button';
-        manageBtn.textContent = '👑 Roles';
+        manageBtn.textContent = '👑 Access';
         manageBtn.onclick = async () => {
           modal.classList.add('open');
           await loadKnownAdmins();
