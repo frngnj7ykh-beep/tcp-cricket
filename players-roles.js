@@ -248,7 +248,7 @@
     <div class="tcppr-box">
       <div class="tcppr-head">
         <div>
-          <div style="font-size:16px;font-weight:800;">🏷️ Player Tags</div>
+          <div style="font-size:16px;font-weight:800;">🏷️ Player Roles</div>
           <div style="font-size:11px;color:#94a3b8;">🏏 BAT • ⚾ BOWL • ⚡ AR • 🧤 WK</div>
         </div>
         <button class="tcppr-close" id="tcppr-close">✕</button>
@@ -313,7 +313,7 @@
     const btn = document.createElement('button');
     btn.id = 'tcppr-nav-btn';
     btn.type = 'button';
-    btn.innerHTML = '🏷️ Roles';
+    btn.innerHTML = '🏷️ Player Tags';
     btn.onclick = () => {
       modal.classList.add('open');
       renderModalList();
