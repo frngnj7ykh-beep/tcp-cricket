@@ -1,53 +1,64 @@
 /* =========================================================
-   TCP Cricket — Realistic 3D Coin Toss Add-On
-   Add 'toss.js' to the auto-loader array in index.html
+   TCP Cricket — Standalone 3D Coin Toss Tab with Team Picker
    ========================================================= */
 (function () {
   if (window.__TCP_TOSS_LOADED__) return;
   window.__TCP_TOSS_LOADED__ = true;
 
+  const TEAMS_KEY = 'tcp_cricket_teams_v3';
+  let savedTeams = [];
+  let isTossOpen = false;
+  let isFlipping = false;
+
+  let teamAVal = 'Team A';
+  let teamBVal = 'Team B';
+  let teamAId = '';
+  let teamBId = '';
+  let customA = false;
+  let customB = false;
+  let callerSide = 'A';
+  let calledFace = 'heads';
+  let lastOutcome = null;
+  let lastWinnerSide = null;
+  let lastDecision = null;
+
   const style = document.createElement('style');
   style.textContent = `
-    .tcptoss-trigger {
-      width: 100%; padding: 10px 14px; border-radius: 12px;
-      background: linear-gradient(135deg, rgba(234, 179, 8, 0.22), rgba(180, 83, 9, 0.18));
-      border: 1px solid rgba(250, 204, 21, 0.45);
-      color: #fde047; font-size: 13px; font-weight: 800;
-      display: flex; align-items: center; justify-content: center; gap: 8px;
-      cursor: pointer; box-shadow: 0 4px 14px rgba(234, 179, 8, 0.14);
+    #tcptoss-view {
+      max-width: 820px; margin: 0 auto; padding: 12px 10px 90px;
+      display: none; font-family: system-ui, -apple-system, sans-serif;
     }
-    .tcptoss-trigger:active { transform: scale(0.98); }
+    #tcptoss-view.open { display: block; }
 
-    #tcptoss-modal {
-      position: fixed; inset: 0; z-index: 10030;
-      background: rgba(2, 6, 23, 0.92); backdrop-filter: blur(8px);
-      display: none; align-items: center; justify-content: center; padding: 14px;
-      font-family: system-ui, -apple-system, sans-serif;
-    }
-    #tcptoss-modal.open { display: flex; }
-
-    .tcptoss-box {
-      width: 100%; max-width: 420px; background: radial-gradient(circle at top, #17253e 0%, #0b1120 75%);
+    .tcptoss-card {
+      background: radial-gradient(circle at top, #17253e 0%, #0b1120 75%);
       border: 1px solid #334155; border-radius: 20px; color: #f8fafc;
-      overflow: hidden; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.75);
+      overflow: hidden; box-shadow: 0 18px 45px rgba(0, 0, 0, 0.55);
     }
     .tcptoss-head {
       display: flex; justify-content: space-between; align-items: center;
-      padding: 13px 16px; border-bottom: 1px solid rgba(51, 65, 85, 0.7);
+      padding: 14px 16px; border-bottom: 1px solid rgba(51, 65, 85, 0.7);
       font-weight: 900; font-size: 15px; color: #fde047;
     }
-    .tcptoss-close {
-      background: #1f2937; color: #f8fafc; border: none; border-radius: 8px;
-      width: 30px; height: 30px; font-size: 15px; cursor: pointer;
+    .tcptoss-body { padding: 14px 16px 20px; display: flex; flex-direction: column; gap: 14px; }
+    .tcptoss-label {
+      font-size: 11px; font-weight: 800; text-transform: uppercase;
+      letter-spacing: 0.06em; color: #94a3b8; margin-bottom: 6px;
     }
-    .tcptoss-body { padding: 14px 16px 18px; display: flex; flex-direction: column; gap: 12px; }
-    .tcptoss-label { font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.06em; color: #94a3b8; margin-bottom: 5px; }
-
     .tcptoss-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .tcptoss-select, .tcptoss-input {
+      width: 100%; background: #0d1526; border: 1px solid #334155;
+      border-radius: 10px; padding: 9px 10px; color: #f8fafc; font-size: 13px;
+      font-weight: 700; outline: none;
+    }
+    .tcptoss-select:focus, .tcptoss-input:focus { border-color: #facc15; }
+    .tcptoss-input { margin-top: 6px; }
+
     .tcptoss-opt {
-      padding: 9px 10px; border-radius: 11px; background: #0d1526;
+      padding: 10px; border-radius: 11px; background: #0d1526;
       border: 1px solid #334155; color: #cbd5e1; font-size: 12.5px; font-weight: 800;
       cursor: pointer; text-align: center; transition: all 0.15s ease;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     }
     .tcptoss-opt.active {
       background: rgba(234, 179, 8, 0.18); border-color: #facc15; color: #fef08a;
@@ -56,21 +67,16 @@
 
     /* 3D Coin Stage */
     .tcptoss-stage {
-      position: relative; height: 220px; display: flex; flex-direction: column;
-      align-items: center; justify-content: flex-end; padding-bottom: 24px;
+      position: relative; height: 225px; display: flex; flex-direction: column;
+      align-items: center; justify-content: flex-end; padding-bottom: 22px;
       perspective: 1100px; overflow: visible;
     }
-    .tcptoss-arc {
-      position: relative; width: 132px; height: 132px;
-      transform-style: preserve-3d;
-    }
+    .tcptoss-arc { position: relative; width: 136px; height: 136px; transform-style: preserve-3d; }
     .tcptoss-coin {
-      position: relative; width: 132px; height: 132px;
+      position: relative; width: 136px; height: 136px;
       transform-style: preserve-3d;
       transform: rotateX(18deg) rotateY(-12deg);
     }
-
-    /* 3D Metallic Faces */
     .tcptoss-face {
       position: absolute; inset: 0; border-radius: 50%;
       backface-visibility: hidden; -webkit-backface-visibility: hidden;
@@ -92,29 +98,23 @@
     }
     .tcptoss-heads { transform: translateZ(6px); }
     .tcptoss-tails { transform: rotateX(180deg) translateZ(6px); }
-
-    /* True 3D Coin Thickness (Stacked Metallic Edge Layers) */
     .tcptoss-edge {
       position: absolute; inset: 0; border-radius: 50%;
       background: linear-gradient(90deg, #78350f, #d97706, #fef08a, #b45309, #78350f);
       border: 2px solid #92400e; pointer-events: none;
     }
-
-    .tcptoss-emblem { font-size: 34px; line-height: 1; margin-bottom: 3px; filter: drop-shadow(0 1px 1px rgba(254,249,195,0.65)); }
+    .tcptoss-emblem { font-size: 36px; line-height: 1; margin-bottom: 3px; }
     .tcptoss-face-title { font-size: 16px; font-weight: 900; letter-spacing: 0.14em; }
     .tcptoss-face-sub { font-size: 9px; font-weight: 900; letter-spacing: 0.12em; opacity: 0.8; margin-top: 2px; }
-
-    /* Dynamic Ground Shadow */
     .tcptoss-shadow {
-      width: 112px; height: 18px; border-radius: 50%; margin-top: 14px;
+      width: 116px; height: 18px; border-radius: 50%; margin-top: 14px;
       background: radial-gradient(ellipse at center, rgba(0, 0, 0, 0.7) 0%, rgba(0, 0, 0, 0) 72%);
       transform: scale(1); opacity: 0.85;
     }
 
-    /* Realistic Upward Toss + Bounce Animations */
     @keyframes tcptoss-launch {
       0%   { transform: translateY(0) scale(1); }
-      38%  { transform: translateY(-108px) scale(1.22); }
+      38%  { transform: translateY(-110px) scale(1.22); }
       74%  { transform: translateY(0) scale(1); }
       84%  { transform: translateY(-16px) scale(1.04); }
       92%  { transform: translateY(0) scale(1); }
@@ -144,24 +144,25 @@
     .tcptoss-coin.flip-heads { animation: tcptoss-spin-heads 1.65s cubic-bezier(0.2, 0.78, 0.25, 1) forwards; }
     .tcptoss-coin.flip-tails { animation: tcptoss-spin-tails 1.65s cubic-bezier(0.2, 0.78, 0.25, 1) forwards; }
 
-    .tcptoss-result-card {
-      background: rgba(16, 185, 129, 0.14); border: 1px solid rgba(16, 185, 129, 0.4);
-      border-radius: 13px; padding: 12px; text-align: center;
-      display: flex; flex-direction: column; gap: 10px;
-    }
     .tcptoss-flip-btn {
-      width: 100%; padding: 12px; border-radius: 12px; border: none;
+      width: 100%; padding: 13px; border-radius: 13px; border: none;
       background: linear-gradient(135deg, #facc15, #d97706); color: #1c1917;
-      font-size: 14px; font-weight: 900; cursor: pointer;
+      font-size: 14.5px; font-weight: 900; cursor: pointer;
       box-shadow: 0 6px 18px rgba(234, 179, 8, 0.35);
     }
     .tcptoss-flip-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .tcptoss-result-card {
+      background: rgba(16, 185, 129, 0.14); border: 1px solid rgba(16, 185, 129, 0.4);
+      border-radius: 14px; padding: 14px; text-align: center;
+      display: flex; flex-direction: column; gap: 10px;
+    }
     .tcptoss-act-btn {
       padding: 10px; border-radius: 10px; border: none; font-size: 13px; font-weight: 900; cursor: pointer;
     }
     .tcptoss-bat { background: linear-gradient(135deg, #10b981, #059669); color: #ffffff; }
     .tcptoss-bowl { background: linear-gradient(135deg, #0284c7, #0369a1); color: #ffffff; }
-    .tcptoss-again { background: #1f2937; color: #cbd5e1; border: 1px solid #334155; padding: 7px; border-radius: 9px; font-size: 11.5px; font-weight: 700; cursor: pointer; }
+    .tcptoss-wa { background: #25d366; color: #052e16; text-decoration: none; display: inline-flex; align-items: center; justify-content: center; }
+    .tcptoss-again { background: #1f2937; color: #cbd5e1; border: 1px solid #334155; padding: 8px; border-radius: 9px; font-size: 12px; font-weight: 700; cursor: pointer; }
   `;
   document.head.appendChild(style);
 
@@ -171,24 +172,39 @@
     edgeLayersHtml += `<div class="tcptoss-edge" style="transform: translateZ(${z}px);"></div>`;
   }
 
-  const modal = document.createElement('div');
-  modal.id = 'tcptoss-modal';
-  modal.innerHTML = `
-    <div class="tcptoss-box">
+  const view = document.createElement('section');
+  view.id = 'tcptoss-view';
+  view.innerHTML = `
+    <div class="tcptoss-card">
       <div class="tcptoss-head">
         <span>🪙 TCP Official 3D Coin Toss</span>
-        <button type="button" class="tcptoss-close" id="tcptoss-close">✕</button>
+        <span style="font-size:11px;color:#94a3b8;font-weight:700;">Fair 50/50 Random</span>
       </div>
       <div class="tcptoss-body">
         <div>
-          <div class="tcptoss-label">1. Who is Calling the Toss?</div>
+          <div class="tcptoss-label">1. Select Teams</div>
+          <div class="tcptoss-grid-2">
+            <div>
+              <select id="tcptoss-sel-A" class="tcptoss-select"></select>
+              <input id="tcptoss-inp-A" class="tcptoss-input" placeholder="Team 1 Name" style="display:none;" />
+            </div>
+            <div>
+              <select id="tcptoss-sel-B" class="tcptoss-select"></select>
+              <input id="tcptoss-inp-B" class="tcptoss-input" placeholder="Team 2 Name" style="display:none;" />
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <div class="tcptoss-label">2. Who is Calling the Toss?</div>
           <div class="tcptoss-grid-2">
             <button type="button" class="tcptoss-opt active" id="tcptoss-caller-A">Team A</button>
             <button type="button" class="tcptoss-opt" id="tcptoss-caller-B">Team B</button>
           </div>
         </div>
+
         <div>
-          <div class="tcptoss-label">2. Captain's Call</div>
+          <div class="tcptoss-label">3. Captain's Call</div>
           <div class="tcptoss-grid-2">
             <button type="button" class="tcptoss-opt active" id="tcptoss-call-H">👑 HEADS</button>
             <button type="button" class="tcptoss-opt" id="tcptoss-call-T">🏏 TAILS</button>
@@ -219,13 +235,13 @@
       </div>
     </div>
   `;
-  document.body.appendChild(modal);
 
-  let callerSide = 'A';
-  let calledFace = 'heads';
-  let isFlipping = false;
-  let teamAName = 'Team A';
-  let teamBName = 'Team B';
+  function mountView() {
+    const main = document.getElementById('app-main');
+    if (main && !document.getElementById('tcptoss-view')) {
+      main.insertAdjacentElement('afterend', view);
+    }
+  }
 
   // Synthesized realistic metallic coin ping & clink (works offline)
   function playCoinSound(type) {
@@ -236,7 +252,6 @@
       const now = ctx.currentTime;
       const freqs = type === 'launch' ? [2900, 4850, 7100] : [2100, 3600];
       const dur = type === 'launch' ? 0.55 : 0.18;
-
       freqs.forEach((f, idx) => {
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
@@ -252,114 +267,161 @@
     } catch (_) {}
   }
 
-  function closeToss() {
-    if (isFlipping) return;
-    modal.classList.remove('open');
+  function loadSavedTeams() {
+    try {
+      const local = JSON.parse(localStorage.getItem(TEAMS_KEY) || '[]');
+      if (Array.isArray(local) && local.length) savedTeams = local;
+    } catch (_) {}
+
+    // Also try fetching from Firebase so non-admin viewers get Saved Teams too
+    if (window.firebase && firebase.apps && firebase.apps.length && firebase.firestore) {
+      firebase.firestore().collection('tcp_cricket').doc('teams').get().then((snap) => {
+        if (snap.exists && Array.isArray(snap.data().teams) && snap.data().teams.length) {
+          savedTeams = snap.data().teams;
+          if (isTossOpen) populateTeamDropdowns();
+        }
+      }).catch(() => {});
+    }
   }
 
-  document.getElementById('tcptoss-close').onclick = closeToss;
-  modal.addEventListener('click', (e) => { if (e.target === modal) closeToss(); });
+  function populateTeamDropdowns() {
+    const selA = document.getElementById('tcptoss-sel-A');
+    const selB = document.getElementById('tcptoss-sel-B');
+    const inpA = document.getElementById('tcptoss-inp-A');
+    const inpB = document.getElementById('tcptoss-inp-B');
+    if (!selA || !selB) return;
 
-  function updateToggleUI() {
-    document.getElementById('tcptoss-caller-A').classList.toggle('active', callerSide === 'A');
-    document.getElementById('tcptoss-caller-B').classList.toggle('active', callerSide === 'B');
-    document.getElementById('tcptoss-call-H').classList.toggle('active', calledFace === 'heads');
-    document.getElementById('tcptoss-call-T').classList.toggle('active', calledFace === 'tails');
+    function buildOpts(selectedId, isCustom) {
+      let html = savedTeams.map(t =>
+        `<option value="${t.id}" ${!isCustom && t.id === selectedId ? 'selected' : ''}>${t.name}</option>`
+      ).join('');
+      html += `<option value="__CUSTOM__" ${isCustom || !savedTeams.length ? 'selected' : ''}>✏️ Custom team...</option>`;
+      return html;
+    }
+
+    if (savedTeams.length && !teamAId && !customA) {
+      teamAId = savedTeams[0].id;
+      teamAVal = savedTeams[0].name;
+    }
+    if (savedTeams.length > 1 && !teamBId && !customB) {
+      teamBId = savedTeams[1].id;
+      teamBVal = savedTeams[1].name;
+    } else if (!savedTeams.length) {
+      customA = true;
+      customB = true;
+    }
+
+    selA.innerHTML = buildOpts(teamAId, customA);
+    selB.innerHTML = buildOpts(teamBId, customB);
+
+    inpA.style.display = (customA || !savedTeams.length) ? 'block' : 'none';
+    inpB.style.display = (customB || !savedTeams.length) ? 'block' : 'none';
+    if (!inpA.value) inpA.value = teamAVal;
+    if (!inpB.value) inpB.value = teamBVal;
+
+    syncCallerButtons();
   }
 
-  document.getElementById('tcptoss-caller-A').onclick = () => { if (!isFlipping) { callerSide = 'A'; updateToggleUI(); } };
-  document.getElementById('tcptoss-caller-B').onclick = () => { if (!isFlipping) { callerSide = 'B'; updateToggleUI(); } };
-  document.getElementById('tcptoss-call-H').onclick = () => { if (!isFlipping) { calledFace = 'heads'; updateToggleUI(); } };
-  document.getElementById('tcptoss-call-T').onclick = () => { if (!isFlipping) { calledFace = 'tails'; updateToggleUI(); } };
-
-  function openTossModal() {
-    const inpA = document.querySelector('[data-setup-field="teamA"]');
-    const inpB = document.querySelector('[data-setup-field="teamB"]');
-    teamAName = (inpA && inpA.value.trim()) || 'Team A';
-    teamBName = (inpB && inpB.value.trim()) || 'Team B';
-
-    document.getElementById('tcptoss-caller-A').textContent = teamAName;
-    document.getElementById('tcptoss-caller-B').textContent = teamBName;
-
-    resetCoinVisual();
-    document.getElementById('tcptoss-result-wrap').style.display = 'none';
-    document.getElementById('tcptoss-flip-btn').style.display = 'block';
-    document.getElementById('tcptoss-flip-btn').disabled = false;
-    updateToggleUI();
-    modal.classList.add('open');
+  function syncCallerButtons() {
+    const btnA = document.getElementById('tcptoss-caller-A');
+    const btnB = document.getElementById('tcptoss-caller-B');
+    if (btnA) {
+      btnA.textContent = teamAVal || 'Team A';
+      btnA.classList.toggle('active', callerSide === 'A');
+    }
+    if (btnB) {
+      btnB.textContent = teamBVal || 'Team B';
+      btnB.classList.toggle('active', callerSide === 'B');
+    }
+    const btnH = document.getElementById('tcptoss-call-H');
+    const btnT = document.getElementById('tcptoss-call-T');
+    if (btnH) btnH.classList.toggle('active', calledFace === 'heads');
+    if (btnT) btnT.classList.toggle('active', calledFace === 'tails');
   }
 
   function resetCoinVisual() {
     const arc = document.getElementById('tcptoss-arc');
     const coin = document.getElementById('tcptoss-coin');
     const shadow = document.getElementById('tcptoss-shadow');
+    if (!arc || !coin || !shadow) return;
     arc.classList.remove('flipping');
     shadow.classList.remove('flipping');
     coin.classList.remove('flip-heads', 'flip-tails');
-    void coin.offsetWidth; // Force reflow for clean replay
+    void coin.offsetWidth;
   }
 
-  function applyTossToSetup(winnerSide, decision) {
-    const winSel = document.querySelector('select[data-setup-field="tossWinner"]');
-    if (winSel) {
-      winSel.value = winnerSide;
-      winSel.dispatchEvent(new Event('change', { bubbles: true }));
-    }
-    // Re-query because index.html re-renders the setup form on change
-    const decSel = document.querySelector('select[data-setup-field="tossDecision"]');
-    if (decSel) {
-      decSel.value = decision;
-      decSel.dispatchEvent(new Event('change', { bubbles: true }));
-    }
-    modal.classList.remove('open');
+  function openTossTab() {
+    mountView();
+    loadSavedTeams();
+    isTossOpen = true;
+    const main = document.getElementById('app-main');
+    if (main) main.style.display = 'none';
+    view.classList.add('open');
+
+    document.querySelectorAll('.nav-tab').forEach(t => t.classList.remove('active'));
+    const tabBtn = document.getElementById('nav-toss');
+    if (tabBtn) tabBtn.classList.add('active');
+
+    populateTeamDropdowns();
+    window.scrollTo({ top: 0, behavior: 'instant' });
   }
 
-  document.getElementById('tcptoss-flip-btn').onclick = () => {
-    if (isFlipping) return;
-    isFlipping = true;
+  function closeTossTab() {
+    isTossOpen = false;
+    view.classList.remove('open');
+    const main = document.getElementById('app-main');
+    if (main) main.style.display = '';
+    const tabBtn = document.getElementById('nav-toss');
+    if (tabBtn) tabBtn.classList.remove('active');
+  }
 
-    const btn = document.getElementById('tcptoss-flip-btn');
+  function applyToNewMatch(winnerSide, decision) {
+    closeTossTab();
+    const setupTab = document.getElementById('nav-setup');
+    if (!setupTab || setupTab.classList.contains('hidden')) return;
+    setupTab.click();
+
+    setTimeout(() => {
+      // Load Team A & Team B (saved squad or custom name)
+      if (!customA && teamAId) {
+        const sA = document.querySelector('select[data-setup-load-team="A"]');
+        if (sA) { sA.value = teamAId; sA.dispatchEvent(new Event('change', { bubbles: true })); }
+      } else {
+        const iA = document.querySelector('input[data-setup-field="teamA"]');
+        if (iA) { iA.value = teamAVal; iA.dispatchEvent(new Event('input', { bubbles: true })); }
+      }
+
+      if (!customB && teamBId) {
+        const sB = document.querySelector('select[data-setup-load-team="B"]');
+        if (sB) { sB.value = teamBId; sB.dispatchEvent(new Event('change', { bubbles: true })); }
+      } else {
+        const iB = document.querySelector('input[data-setup-field="teamB"]');
+        if (iB) { iB.value = teamBVal; iB.dispatchEvent(new Event('input', { bubbles: true })); }
+      }
+
+      const winSel = document.querySelector('select[data-setup-field="tossWinner"]');
+      if (winSel) { winSel.value = winnerSide; winSel.dispatchEvent(new Event('change', { bubbles: true })); }
+
+      const decSel = document.querySelector('select[data-setup-field="tossDecision"]');
+      if (decSel) { decSel.value = decision; decSel.dispatchEvent(new Event('change', { bubbles: true })); }
+    }, 80);
+  }
+
+  function renderResultCard() {
     const resWrap = document.getElementById('tcptoss-result-wrap');
-    btn.disabled = true;
-    resWrap.style.display = 'none';
+    const winnerName = lastWinnerSide === 'A' ? teamAVal : teamBVal;
+    const isAdminVisible = (() => {
+      const el = document.getElementById('nav-setup');
+      return el && !el.classList.contains('hidden');
+    })();
 
-    resetCoinVisual();
-    playCoinSound('launch');
-    if (navigator.vibrate) navigator.vibrate(25);
-
-    // Cryptographically fair 50/50 random outcome
-    let outcome = 'heads';
-    if (window.crypto && crypto.getRandomValues) {
-      const buf = new Uint32Array(1);
-      crypto.getRandomValues(buf);
-      outcome = (buf[0] % 2 === 0) ? 'heads' : 'tails';
-    } else {
-      outcome = Math.random() < 0.5 ? 'heads' : 'tails';
-    }
-
-    document.getElementById('tcptoss-arc').classList.add('flipping');
-    document.getElementById('tcptoss-shadow').classList.add('flipping');
-    document.getElementById('tcptoss-coin').classList.add(outcome === 'heads' ? 'flip-heads' : 'flip-tails');
-
-    setTimeout(() => {
-      playCoinSound('land');
-      if (navigator.vibrate) navigator.vibrate([18, 40, 12]);
-    }, 1220);
-
-    setTimeout(() => {
-      isFlipping = false;
-      const callerWon = (outcome === calledFace);
-      const winnerSide = callerWon ? callerSide : (callerSide === 'A' ? 'B' : 'A');
-      const winnerName = winnerSide === 'A' ? teamAName : teamBName;
-
-      btn.style.display = 'none';
-      resWrap.style.display = 'block';
+    if (!lastDecision) {
       resWrap.innerHTML = `
         <div class="tcptoss-result-card">
           <div>
-            <div style="font-size:11.5px;font-weight:800;color:#fde047;letter-spacing:0.06em;">IT'S ${outcome.toUpperCase()}!</div>
-            <div style="font-size:16px;font-weight:900;color:#34d399;margin-top:2px;">🏆 ${winnerName} won the toss!</div>
-            <div style="font-size:11.5px;color:#cbd5e1;margin-top:2px;">Select their decision to auto-fill Match Setup:</div>
+            <div style="font-size:11.5px;font-weight:800;color:#fde047;letter-spacing:0.06em;">IT'S ${lastOutcome.toUpperCase()}!</div>
+            <div style="font-size:17px;font-weight:900;color:#34d399;margin-top:2px;">🏆 ${winnerName} won the toss!</div>
+            <div style="font-size:12px;color:#cbd5e1;margin-top:3px;">What did ${winnerName} choose?</div>
           </div>
           <div class="tcptoss-grid-2">
             <button type="button" class="tcptoss-act-btn tcptoss-bat" id="tcptoss-choose-bat">🏏 Bat First</button>
@@ -368,33 +430,167 @@
           <button type="button" class="tcptoss-again" id="tcptoss-again">↻ Flip Again</button>
         </div>
       `;
+      document.getElementById('tcptoss-choose-bat').onclick = () => { lastDecision = 'bat'; renderResultCard(); };
+      document.getElementById('tcptoss-choose-bowl').onclick = () => { lastDecision = 'bowl'; renderResultCard(); };
+    } else {
+      const decLabel = lastDecision === 'bat' ? 'Bat First 🏏' : 'Bowl First ⚾';
+      const waText = `🪙 *TCP Official Toss Update*\n*${teamAVal}* vs *${teamBVal}*\n\n🏆 *${winnerName}* won the toss (${lastOutcome.toUpperCase()}) and elected to *${lastDecision === 'bat' ? 'Bat First' : 'Bowl First'}*!`;
+      const waUrl = 'https://wa.me/?text=' + encodeURIComponent(waText);
 
-      document.getElementById('tcptoss-choose-bat').onclick = () => applyTossToSetup(winnerSide, 'bat');
-      document.getElementById('tcptoss-choose-bowl').onclick = () => applyTossToSetup(winnerSide, 'bowl');
-      document.getElementById('tcptoss-again').onclick = () => {
-        resWrap.style.display = 'none';
-        btn.style.display = 'block';
-        btn.disabled = false;
-        resetCoinVisual();
-      };
-    }, 1680);
-  };
+      resWrap.innerHTML = `
+        <div class="tcptoss-result-card">
+          <div>
+            <div style="font-size:11.5px;font-weight:800;color:#fde047;letter-spacing:0.06em;">TOSS OFFICIAL</div>
+            <div style="font-size:16px;font-weight:900;color:#34d399;margin-top:2px;">🏆 ${winnerName} won the toss</div>
+            <div style="font-size:13px;font-weight:800;color:#f8fafc;margin-top:3px;">Elected to ${decLabel}</div>
+          </div>
+          ${isAdminVisible ? `<button type="button" class="tcptoss-act-btn tcptoss-bat" id="tcptoss-use-match">▶ Start New Match with This Toss</button>` : ''}
+          <div class="tcptoss-grid-2">
+            <a href="${waUrl}" target="_blank" rel="noopener" class="tcptoss-act-btn tcptoss-wa">Share on WhatsApp</a>
+            <button type="button" class="tcptoss-again" id="tcptoss-again">↻ New Toss</button>
+          </div>
+        </div>
+      `;
+      if (isAdminVisible) {
+        document.getElementById('tcptoss-use-match').onclick = () => applyToNewMatch(lastWinnerSide, lastDecision);
+      }
+    }
 
-  function injectTossButton() {
-    const tossSel = document.querySelector('#new-match-form select[data-setup-field="tossWinner"]');
-    if (!tossSel) return;
-    const grid = tossSel.closest('.form-grid-2');
-    if (!grid || document.getElementById('tcptoss-open-btn')) return;
-
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.id = 'tcptoss-open-btn';
-    btn.className = 'tcptoss-trigger';
-    btn.innerHTML = '🪙 Flip 3D Coin for Toss';
-    btn.onclick = openTossModal;
-    grid.parentNode.insertBefore(btn, grid);
+    document.getElementById('tcptoss-again').onclick = () => {
+      lastOutcome = null;
+      lastWinnerSide = null;
+      lastDecision = null;
+      resWrap.style.display = 'none';
+      const btn = document.getElementById('tcptoss-flip-btn');
+      btn.style.display = 'block';
+      btn.disabled = false;
+      resetCoinVisual();
+    };
   }
 
-  injectTossButton();
-  new MutationObserver(injectTossButton).observe(document.body, { childList: true, subtree: true });
+  // Event Listeners inside Toss View
+  view.addEventListener('change', (e) => {
+    const id = e.target.id;
+    if (id === 'tcptoss-sel-A') {
+      if (e.target.value === '__CUSTOM__') {
+        customA = true; teamAId = '';
+        document.getElementById('tcptoss-inp-A').style.display = 'block';
+        teamAVal = document.getElementById('tcptoss-inp-A').value.trim() || 'Team A';
+      } else {
+        customA = false; teamAId = e.target.value;
+        const found = savedTeams.find(t => t.id === teamAId);
+        teamAVal = found ? found.name : 'Team A';
+        document.getElementById('tcptoss-inp-A').style.display = 'none';
+      }
+      syncCallerButtons();
+    } else if (id === 'tcptoss-sel-B') {
+      if (e.target.value === '__CUSTOM__') {
+        customB = true; teamBId = '';
+        document.getElementById('tcptoss-inp-B').style.display = 'block';
+        teamBVal = document.getElementById('tcptoss-inp-B').value.trim() || 'Team B';
+      } else {
+        customB = false; teamBId = e.target.value;
+        const found = savedTeams.find(t => t.id === teamBId);
+        teamBVal = found ? found.name : 'Team B';
+        document.getElementById('tcptoss-inp-B').style.display = 'none';
+      }
+      syncCallerButtons();
+    }
+  });
+
+  view.addEventListener('input', (e) => {
+    if (e.target.id === 'tcptoss-inp-A') {
+      teamAVal = e.target.value.trim() || 'Team A';
+      syncCallerButtons();
+    } else if (e.target.id === 'tcptoss-inp-B') {
+      teamBVal = e.target.value.trim() || 'Team B';
+      syncCallerButtons();
+    }
+  });
+
+  view.addEventListener('click', (e) => {
+    const btn = e.target.closest('button');
+    if (!btn || isFlipping) return;
+    if (btn.id === 'tcptoss-caller-A') { callerSide = 'A'; syncCallerButtons(); }
+    else if (btn.id === 'tcptoss-caller-B') { callerSide = 'B'; syncCallerButtons(); }
+    else if (btn.id === 'tcptoss-call-H') { calledFace = 'heads'; syncCallerButtons(); }
+    else if (btn.id === 'tcptoss-call-T') { calledFace = 'tails'; syncCallerButtons(); }
+    else if (btn.id === 'tcptoss-flip-btn') {
+      isFlipping = true;
+      lastDecision = null;
+      btn.disabled = true;
+      const resWrap = document.getElementById('tcptoss-result-wrap');
+      resWrap.style.display = 'none';
+
+      resetCoinVisual();
+      playCoinSound('launch');
+      if (navigator.vibrate) navigator.vibrate(25);
+
+      let outcome = 'heads';
+      if (window.crypto && crypto.getRandomValues) {
+        const buf = new Uint32Array(1);
+        crypto.getRandomValues(buf);
+        outcome = (buf[0] % 2 === 0) ? 'heads' : 'tails';
+      } else {
+        outcome = Math.random() < 0.5 ? 'heads' : 'tails';
+      }
+
+      document.getElementById('tcptoss-arc').classList.add('flipping');
+      document.getElementById('tcptoss-shadow').classList.add('flipping');
+      document.getElementById('tcptoss-coin').classList.add(outcome === 'heads' ? 'flip-heads' : 'flip-tails');
+
+      setTimeout(() => {
+        playCoinSound('land');
+        if (navigator.vibrate) navigator.vibrate([18, 40, 12]);
+      }, 1220);
+
+      setTimeout(() => {
+        isFlipping = false;
+        lastOutcome = outcome;
+        const callerWon = (outcome === calledFace);
+        lastWinnerSide = callerWon ? callerSide : (callerSide === 'A' ? 'B' : 'A');
+        btn.style.display = 'none';
+        resWrap.style.display = 'block';
+        renderResultCard();
+      }, 1680);
+    }
+  });
+
+  // Inject standalone "🪙 Toss" tab into the top navigation bar
+  function injectTossNav() {
+    mountView();
+    const nav = document.querySelector('.nav-tabs');
+    if (!nav) return;
+
+    if (!document.getElementById('nav-toss')) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.id = 'nav-toss';
+      btn.className = 'nav-tab';
+      btn.innerHTML = '<span>🪙 Toss</span>';
+      btn.onclick = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        openTossTab();
+      };
+      const anchor = document.getElementById('nav-setup') || nav.lastElementChild;
+      if (anchor && anchor.id === 'nav-setup') nav.insertBefore(btn, anchor);
+      else nav.appendChild(btn);
+    }
+
+    if (isTossOpen) {
+      document.querySelectorAll('.nav-tab').forEach(t => t.classList.toggle('active', t.id === 'nav-toss'));
+    }
+  }
+
+  // Close Toss tab whenever any other nav tab or brand logo is tapped
+  document.addEventListener('click', (e) => {
+    const navBtn = e.target.closest('.nav-tab, .brand-btn');
+    if (!navBtn || navBtn.id === 'nav-toss') return;
+    if (isTossOpen) closeTossTab();
+  }, true);
+
+  loadSavedTeams();
+  injectTossNav();
+  new MutationObserver(injectTossNav).observe(document.body, { childList: true, subtree: true });
 })();
