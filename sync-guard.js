@@ -29,8 +29,8 @@
       padding: 6px 10px; font-size: 12px; font-weight: 800; cursor: pointer; white-space: nowrap;
     }
     .tcpsg-locked-pad { pointer-events: none !important; opacity: 0.45 !important; filter: grayscale(0.4); }
-    #sync-status-pill { cursor: pointer; }
-  `;
+  #sync-status-pill { cursor: pointer; font-size: 11.5px !important; padding: 5px 11px !important; gap: 5px !important; }
+#sync-status-pill::after { content: " ↻"; font-size: 12px; opacity: 0.85; }
   document.head.appendChild(style);
 
   const bar = document.createElement('div');
