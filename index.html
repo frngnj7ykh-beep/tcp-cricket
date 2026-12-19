@@ -3,6 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+<meta http-equiv="Pragma" content="no-cache" />
+<meta http-equiv="Expires" content="0" />
   <title>Tamarind Cricket Players (TCP) — Live Cricket Scorer</title>
   <!-- Firebase v10.14.1 Compat SDKs -->
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
@@ -3434,11 +3437,16 @@
       initFirebaseAsync();
     })();
     </script>
-  <script src="stats.js?v=2"></script>
-  <script src="roles.js?v=1"></script>
-  <script src="players-roles.js?v=1"></script>
-  <script src="sync-guard.js?v=2"></script>
-  <script src="batter-fix.js?v=1"></script>
+<script>
+  (function () {
+    var v = Date.now();
+    ['stats.js', 'roles.js', 'players-roles.js', 'sync-guard.js', 'batter-fix.js'].forEach(function (file) {
+      var s = document.createElement('script');
+      s.src = file + '?v=' + v;
+      document.body.appendChild(s);
+    });
+  })();
+</script>
   <footer style="text-align:center; padding:18px 12px 26px; font-size:12px; color:#64748b; font-family:system-ui,-apple-system,sans-serif; border-top:1px solid #1e293b; margin-top:20px;">
   🏏 Tamarind Cricket Players (TCP) • Developed by <span style="color:#10b981; font-weight:700;">Pradeep RV</span>
 </footer>
