@@ -72,8 +72,9 @@
     }
     .tcppick-pills { display: flex; gap: 5px; align-items: center; }
     .tcppick-pill {
-      min-width: 34px; padding: 5px 9px; border-radius: 8px; border: 1px solid #334155;
-      background: #1e293b; color: #cbd5e1; font-size: 12px; font-weight: 900; cursor: pointer;
+      min-width: 34px; max-width: 82px; padding: 5px 8px; border-radius: 8px; border: 1px solid #334155;
+      background: #1e293b; color: #cbd5e1; font-size: 11px; font-weight: 800; cursor: pointer;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     }
     .tcppick-pill.active-A { background: #10b981; border-color: #10b981; color: #022c22; }
     .tcppick-pill.active-B { background: #38bdf8; border-color: #38bdf8; color: #082f49; }
@@ -127,7 +128,7 @@
         <input id="tcppick-search" class="tcppick-inp" placeholder="🔍 Search master player pool..." style="padding:7px 10px;font-size:12px;" />
 
         <div style="font-size:11px;color:#94a3b8;">
-          Tip: Tap <strong>A</strong> or <strong>B</strong> to assign directly, or tap a <strong>player's name</strong> to mark Present and hit <strong>Auto-Shuffle</strong>.
+          Tip: Tap a team button to assign directly, or tap a <strong>player's name</strong> to mark Present and hit <strong>Auto-Shuffle</strong>.
         </div>
 
         <div class="tcppick-list" id="tcppick-list"></div>
@@ -234,6 +235,9 @@
     document.getElementById('tcppick-lbl-A').textContent = teamAName || 'Team A';
     document.getElementById('tcppick-lbl-B').textContent = teamBName || 'Team B';
 
+    view.querySelectorAll('.tcppick-pill[data-act="set-A"]').forEach(el => { el.textContent = teamAName || 'Team A'; });
+    view.querySelectorAll('.tcppick-pill[data-act="set-B"]').forEach(el => { el.textContent = teamBName || 'Team B'; });
+
     const waBtn = document.getElementById('tcppick-wa-share');
     const waText =
       `🏏 *TCP Match-Day Teams*\n\n` +
@@ -265,8 +269,8 @@
         <div class="tcppick-row ${st ? 'state-' + st : ''}" data-player="${safe}">
           <div class="tcppick-name" data-act="toggle-P"><span>${name}</span> ${badge}</div>
           <div class="tcppick-pills">
-            <button type="button" class="tcppick-pill ${st === 'A' ? 'active-A' : ''}" data-act="set-A">A</button>
-            <button type="button" class="tcppick-pill ${st === 'B' ? 'active-B' : ''}" data-act="set-B">B</button>
+            <button type="button" class="tcppick-pill ${st === 'A' ? 'active-A' : ''}" data-act="set-A">${teamAName || 'Team A'}</button>
+            <button type="button" class="tcppick-pill ${st === 'B' ? 'active-B' : ''}" data-act="set-B">${teamBName || 'Team B'}</button>
             ${manageMode ? `<button type="button" class="tcppick-del" data-act="del">✕</button>` : ''}
           </div>
         </div>
@@ -282,7 +286,6 @@
       return;
     }
 
-    // Save/update two dedicated Match-Day entries in Saved Teams so New Match dropdowns load them cleanly
     let teams = [];
     try { teams = JSON.parse(localStorage.getItem(TEAMS_KEY) || '[]'); } catch (_) {}
     if (!Array.isArray(teams)) teams = [];
@@ -344,7 +347,6 @@
     if (tabBtn) tabBtn.classList.remove('active');
   }
 
-  // UI Events
   view.addEventListener('input', (e) => {
     if (e.target.id === 'tcppick-name-A') { teamAName = e.target.value.trim() || 'Team A'; updateSummary(); }
     else if (e.target.id === 'tcppick-name-B') { teamBName = e.target.value.trim() || 'Team B'; updateSummary(); }
@@ -365,7 +367,7 @@
       if (raw.length) {
         raw.forEach(n => {
           if (!playerPool.some(p => p.toLowerCase() === n.toLowerCase())) playerPool.push(n);
-          assignments[n] = 'P'; // Auto-mark newly added player as Present
+          assignments[n] = 'P';
         });
         inp.value = '';
         savePool();
