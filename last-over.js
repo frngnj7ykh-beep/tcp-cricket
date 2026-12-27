@@ -1,6 +1,6 @@
 /* =========================================================
-   TCP Cricket — Last Completed Over Summary Strip (v5)
-   Instant re-attach (no flicker) + exact 6th-ball capture
+   TCP Cricket — Last Completed Over Summary Strip (v6 Safe)
+   Disconnect-on-write + rAF batching (zero loop, zero flicker)
    ========================================================= */
 (function () {
   if (window.__TCP_LAST_OVER_LOADED__) return;
@@ -9,7 +9,7 @@
   const STATE_KEY = 'tcp_cricket_state_v3';
   const CACHE_KEY = 'tcp_last_over_cache_v5';
 
-  let isUpdating = false;
+  let rafId = null;
   let lastRenderedHtml = '';
   let lastCacheStr = '';
 
@@ -153,9 +153,23 @@
     return null;
   }
 
+  const observer = new MutationObserver((mutations) => {
+    const relevant = mutations.some((m) => {
+      const el = m.target && m.target.nodeType === 1 ? m.target : (m.target && m.target.parentElement);
+      if (!el) return false;
+      if (el.closest('#tcplo-row, #sync-status-pill, #tcpsg-bar')) return false;
+      return true;
+    });
+    if (relevant) scheduleUpdate();
+  });
+
+  function startObserving() {
+    observer.observe(document.body, { childList: true, subtree: true });
+  }
+
   function updateLastOver() {
-    if (isUpdating) return;
-    isUpdating = true;
+    rafId = null;
+    observer.disconnect();
     try {
       const thisOverEl = findThisOverContainer();
       if (!thisOverEl) return;
@@ -174,7 +188,6 @@
       const key = `${m.id || 'm'}_${m.currentInnings || 0}`;
       const cache = readCache();
 
-      // First time seeing this innings: initialize baseline without inventing a fake over
       if (!cache[key]) {
         cache[key] = {
           liveBalls: [],
@@ -194,7 +207,6 @@
       const tokens = isWaiting ? [] : rawText.split(/\s+/).filter(Boolean);
 
       if (completedOvers > c.lastCompletedOvers) {
-        // An over just completed! Compute the exact 6th ball from the run/wicket delta
         const diffRuns = Math.max(0, currentRuns - (typeof c.prevRuns === 'number' ? c.prevRuns : currentRuns));
         const isWkt = currentWickets > (typeof c.prevWickets === 'number' ? c.prevWickets : currentWickets);
         const sixthBall = isWkt ? (diffRuns > 0 ? `W+${diffRuns}` : 'W') : String(diffRuns);
@@ -248,7 +260,6 @@
         <span class="tcplo-total">${lastOver.runs} ${lastOver.runs === 1 ? 'run' : 'runs'}</span>
       `;
 
-      // If already in the DOM with identical content, do nothing (prevents flicker & loops)
       if (row && row.parentNode && nextHtml === lastRenderedHtml) return;
 
       if (!row) {
@@ -259,14 +270,14 @@
       row.innerHTML = nextHtml;
       lastRenderedHtml = nextHtml;
     } finally {
-      isUpdating = false;
+      startObserving();
     }
   }
 
+  function scheduleUpdate() {
+    if (rafId !== null) return;
+    rafId = requestAnimationFrame(updateLastOver);
+  }
+
   updateLastOver();
-  new MutationObserver((mutations) => {
-    if (isUpdating) return;
-    const relevant = mutations.some(m => !(m.target && m.target.closest && m.target.closest('#tcplo-row')));
-    if (relevant) updateLastOver();
-  }).observe(document.body, { childList: true, subtree: true });
 })();
