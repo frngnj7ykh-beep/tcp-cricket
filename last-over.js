@@ -1,14 +1,17 @@
 /* =========================================================
-   TCP Cricket — Last Completed Over Summary Strip (v4 Safe)
+   TCP Cricket — Last Completed Over Summary Strip (v5)
+   Instant re-attach (no flicker) + exact 6th-ball capture
    ========================================================= */
 (function () {
   if (window.__TCP_LAST_OVER_LOADED__) return;
   window.__TCP_LAST_OVER_LOADED__ = true;
 
   const STATE_KEY = 'tcp_cricket_state_v3';
-  const CACHE_KEY = 'tcp_last_over_cache_v3';
+  const CACHE_KEY = 'tcp_last_over_cache_v5';
+
+  let isUpdating = false;
   let lastRenderedHtml = '';
-  let debounceTimer = null;
+  let lastCacheStr = '';
 
   const style = document.createElement('style');
   style.textContent = `
@@ -47,7 +50,12 @@
     try { return JSON.parse(localStorage.getItem(CACHE_KEY) || '{}'); } catch (_) { return {}; }
   }
   function writeCache(obj) {
-    try { localStorage.setItem(CACHE_KEY, JSON.stringify(obj)); } catch (_) {}
+    try {
+      const str = JSON.stringify(obj);
+      if (str === lastCacheStr) return;
+      lastCacheStr = str;
+      localStorage.setItem(CACHE_KEY, str);
+    } catch (_) {}
   }
 
   function ballRuns(b) {
@@ -145,88 +153,120 @@
     return null;
   }
 
-  function getCompletedOversFromDOM() {
-    const m = (document.body.innerText || '').match(/\((\d+)\.\d+\s*\/\s*\d+\s*ov\)/i);
-    return m ? parseInt(m[1], 10) : 0;
-  }
-
   function updateLastOver() {
-    const thisOverEl = findThisOverContainer();
-    if (!thisOverEl) return;
+    if (isUpdating) return;
+    isUpdating = true;
+    try {
+      const thisOverEl = findThisOverContainer();
+      if (!thisOverEl) return;
 
-    const data = readState();
-    const m = (data.matches || []).find(x => x.id === data.activeMatchId) || (data.matches || [])[0];
-    if (!m || !m.innings) return;
-    const inn = m.innings[m.currentInnings];
-    if (!inn) return;
+      const data = readState();
+      const m = (data.matches || []).find(x => x.id === data.activeMatchId) || (data.matches || [])[0];
+      if (!m || !m.innings) return;
+      const inn = m.innings[m.currentInnings];
+      if (!inn) return;
 
-    const stateBalls = typeof inn.balls === 'number' ? inn.balls : (typeof inn.legalBalls === 'number' ? inn.legalBalls : 0);
-    const completedOvers = Math.max(Math.floor(stateBalls / 6), getCompletedOversFromDOM());
-    const currentRuns = typeof inn.runs === 'number' ? inn.runs : 0;
+      const stateBalls = typeof inn.balls === 'number' ? inn.balls : (typeof inn.legalBalls === 'number' ? inn.legalBalls : 0);
+      const completedOvers = Math.floor(stateBalls / 6);
+      const currentRuns = typeof inn.runs === 'number' ? inn.runs : 0;
+      const currentWickets = typeof inn.wickets === 'number' ? inn.wickets : 0;
 
-    const key = `${m.id || 'm'}_${m.currentInnings || 0}`;
-    const cache = readCache();
-    if (!cache[key]) {
-      cache[key] = { liveBalls: [], lastOver: null, lastCompletedOvers: 0, runsAtLastOver: 0 };
+      const key = `${m.id || 'm'}_${m.currentInnings || 0}`;
+      const cache = readCache();
+
+      // First time seeing this innings: initialize baseline without inventing a fake over
+      if (!cache[key]) {
+        cache[key] = {
+          liveBalls: [],
+          lastOver: null,
+          lastCompletedOvers: completedOvers,
+          runsAtLastOver: currentRuns,
+          prevRuns: currentRuns,
+          prevWickets: currentWickets,
+          prevBalls: stateBalls
+        };
+        writeCache(cache);
+      }
+      const c = cache[key];
+
+      const rawText = (thisOverEl.textContent || '').replace(/THIS OVER/i, '').trim();
+      const isWaiting = /waiting for ball/i.test(rawText) || !rawText;
+      const tokens = isWaiting ? [] : rawText.split(/\s+/).filter(Boolean);
+
+      if (completedOvers > c.lastCompletedOvers) {
+        // An over just completed! Compute the exact 6th ball from the run/wicket delta
+        const diffRuns = Math.max(0, currentRuns - (typeof c.prevRuns === 'number' ? c.prevRuns : currentRuns));
+        const isWkt = currentWickets > (typeof c.prevWickets === 'number' ? c.prevWickets : currentWickets);
+        const sixthBall = isWkt ? (diffRuns > 0 ? `W+${diffRuns}` : 'W') : String(diffRuns);
+
+        const balls = (c.liveBalls || []).slice();
+        balls.push(sixthBall);
+
+        const overRuns = Math.max(0, currentRuns - (typeof c.runsAtLastOver === 'number' ? c.runsAtLastOver : 0));
+        c.lastOver = { overNum: completedOvers, balls, runs: overRuns };
+        c.lastCompletedOvers = completedOvers;
+        c.runsAtLastOver = currentRuns;
+        c.liveBalls = tokens;
+        c.prevRuns = currentRuns;
+        c.prevWickets = currentWickets;
+        c.prevBalls = stateBalls;
+        writeCache(cache);
+      } else {
+        let changed = false;
+        if (completedOvers < c.lastCompletedOvers) {
+          c.lastCompletedOvers = completedOvers;
+          changed = true;
+        }
+        if (tokens.length && tokens.join(',') !== (c.liveBalls || []).join(',')) {
+          c.liveBalls = tokens;
+          changed = true;
+        }
+        if (currentRuns !== c.prevRuns || currentWickets !== c.prevWickets || stateBalls !== c.prevBalls) {
+          c.prevRuns = currentRuns;
+          c.prevWickets = currentWickets;
+          c.prevBalls = stateBalls;
+          changed = true;
+        }
+        if (changed) writeCache(cache);
+      }
+
+      const fromState = getLastOverFromState(inn);
+      const lastOver = fromState || (completedOvers > 0 ? c.lastOver : null);
+
+      let row = document.getElementById('tcplo-row');
+      if (!lastOver) {
+        if (row) { row.remove(); lastRenderedHtml = ''; }
+        return;
+      }
+
+      const ballsHtml = (lastOver.balls || []).map(b => `<span class="tcplo-ball ${ballClass(b)}">${b}</span>`).join('');
+      const nextHtml = `
+        <div class="tcplo-left">
+          <span class="tcplo-lbl">Last Over${lastOver.overNum ? ` (Ov ${lastOver.overNum})` : ''}</span>
+          ${ballsHtml ? `<div class="tcplo-balls">${ballsHtml}</div>` : ''}
+        </div>
+        <span class="tcplo-total">${lastOver.runs} ${lastOver.runs === 1 ? 'run' : 'runs'}</span>
+      `;
+
+      // If already in the DOM with identical content, do nothing (prevents flicker & loops)
+      if (row && row.parentNode && nextHtml === lastRenderedHtml) return;
+
+      if (!row) {
+        row = document.createElement('div');
+        row.id = 'tcplo-row';
+        thisOverEl.insertAdjacentElement('afterend', row);
+      }
+      row.innerHTML = nextHtml;
+      lastRenderedHtml = nextHtml;
+    } finally {
+      isUpdating = false;
     }
-    const c = cache[key];
-
-    const rawText = (thisOverEl.textContent || '').replace(/THIS OVER/i, '').trim();
-    const isWaiting = /waiting for ball/i.test(rawText) || !rawText;
-    const tokens = isWaiting ? [] : rawText.split(/\s+/).filter(Boolean);
-
-    if (completedOvers > c.lastCompletedOvers) {
-      const balls = c.liveBalls.length ? c.liveBalls.slice() : [];
-      const runs = balls.length ? balls.reduce((s, b) => s + ballRuns(b), 0) : Math.max(0, currentRuns - (c.runsAtLastOver || 0));
-      c.lastOver = { overNum: completedOvers, balls, runs };
-      c.lastCompletedOvers = completedOvers;
-      c.runsAtLastOver = currentRuns;
-      c.liveBalls = tokens;
-      writeCache(cache);
-    } else if (tokens.length && tokens.join(',') !== (c.liveBalls || []).join(',')) {
-      c.liveBalls = tokens;
-      writeCache(cache);
-    }
-
-    const fromState = getLastOverFromState(inn);
-    const lastOver = fromState || (completedOvers > 0 ? c.lastOver : null);
-
-    let row = document.getElementById('tcplo-row');
-    if (!lastOver) {
-      if (row) { row.remove(); lastRenderedHtml = ''; }
-      return;
-    }
-
-    const ballsHtml = (lastOver.balls || []).map(b => `<span class="tcplo-ball ${ballClass(b)}">${b}</span>`).join('');
-    const nextHtml = `
-      <div class="tcplo-left">
-        <span class="tcplo-lbl">Last Over${lastOver.overNum ? ` (Ov ${lastOver.overNum})` : ''}</span>
-        ${ballsHtml ? `<div class="tcplo-balls">${ballsHtml}</div>` : ''}
-      </div>
-      <span class="tcplo-total">${lastOver.runs} ${lastOver.runs === 1 ? 'run' : 'runs'}</span>
-    `;
-
-    // Only touch the DOM if the content actually changed (prevents infinite loop)
-    if (row && nextHtml === lastRenderedHtml) return;
-
-    if (!row) {
-      row = document.createElement('div');
-      row.id = 'tcplo-row';
-      thisOverEl.insertAdjacentElement('afterend', row);
-    }
-    row.innerHTML = nextHtml;
-    lastRenderedHtml = nextHtml;
   }
 
-  function scheduleUpdate() {
-    clearTimeout(debounceTimer);
-    debounceTimer = setTimeout(updateLastOver, 200);
-  }
-
-  scheduleUpdate();
+  updateLastOver();
   new MutationObserver((mutations) => {
-    // Ignore mutations inside our own Last Over strip
+    if (isUpdating) return;
     const relevant = mutations.some(m => !(m.target && m.target.closest && m.target.closest('#tcplo-row')));
-    if (relevant) scheduleUpdate();
+    if (relevant) updateLastOver();
   }).observe(document.body, { childList: true, subtree: true });
 })();
