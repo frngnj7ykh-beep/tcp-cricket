@@ -19,8 +19,17 @@
   let lockData = null;
   let hiddenAt = 0;
   let hasUnsavedChanges = false;
+  let isSaving = false;
   let saveTimer = null;
   let pillResetTimer = null;
+  let lastSavedFingerprint = '';
+
+  function getFingerprint(rawStr) {
+    if (!rawStr) return '';
+    return String(rawStr).replace(/"updatedAt":\s*\d+/g, '"updatedAt":0');
+  }
+
+  try { lastSavedFingerprint = getFingerprint(localStorage.getItem(STATE_KEY) || ''); } catch (_) {}
 
   // --- 1. Styles & Admin Lock Banner ---
   const style = document.createElement('style');
@@ -51,7 +60,6 @@
   bar.innerHTML = `<span id="tcpsg-msg">🔒 Another admin is scoring live (locked to prevent overwrite)</span><button type="button" id="tcpsg-takeover">Take Over</button>`;
   document.body.prepend(bar);
 
-  // Make the top status pill tap-to-refresh for everyone
   document.addEventListener('click', (e) => {
     if (e.target.closest('#sync-status-pill')) {
       if (hasUnsavedChanges) {
@@ -70,13 +78,19 @@
     if (mode === 'saving') {
       pill.classList.add('tcpsg-saving');
       pill.textContent = '• Saving...';
+      // Failsafe: never let the pill stay stuck on "Saving..." if iOS pauses the network
+      pillResetTimer = setTimeout(() => {
+        isSaving = false;
+        pill.classList.remove('tcpsg-saving', 'tcpsg-saved');
+        pill.textContent = '• Live Cloud';
+      }, 4000);
     } else if (mode === 'saved') {
       pill.classList.add('tcpsg-saved');
       pill.textContent = '• Saved ✓';
       pillResetTimer = setTimeout(() => {
         pill.classList.remove('tcpsg-saved');
         pill.textContent = '• Live Cloud';
-      }, 1800);
+      }, 1500);
     } else {
       pill.textContent = '• Live Cloud';
     }
@@ -141,16 +155,20 @@
 
   // --- 2. Auto-Save & Rollback Shield ---
   async function flushLocalToCloud(force) {
-    if (!currentUser || isLockHeldByOther()) return;
+    if (!currentUser || isLockHeldByOther() || isSaving) return;
     if (!force && !hasUnsavedChanges) return;
     const local = readLocalState();
     if (!local || !Array.isArray(local.matches)) return;
 
+    isSaving = true;
     const now = Date.now();
     const active = local.matches.find(m => m.id === local.activeMatchId) || local.matches[0];
     if (active) active.updatedAt = now;
     local.updatedAt = now;
-    try { origSetItem.call(localStorage, STATE_KEY, JSON.stringify(local)); } catch (_) {}
+
+    const serialized = JSON.stringify(local);
+    lastSavedFingerprint = getFingerprint(serialized);
+    try { origSetItem.call(localStorage, STATE_KEY, serialized); } catch (_) {}
 
     setPillStatus('saving');
     try {
@@ -163,6 +181,8 @@
       setPillStatus('saved');
     } catch (_) {
       setPillStatus('idle');
+    } finally {
+      isSaving = false;
     }
   }
 
@@ -178,7 +198,6 @@
       const locInfo = getMatchProgressScore(local);
       const cldInfo = getMatchProgressScore(cloud);
 
-      // If same match and local has newer timestamp (within 2 hours) OR more balls bowled, push local to cloud
       const isRecent = (Date.now() - locInfo.updatedAt) < 2 * 60 * 60 * 1000;
       const localIsAhead =
         locInfo.matchId &&
@@ -189,25 +208,30 @@
       if (localIsAhead) {
         hasUnsavedChanges = true;
         await flushLocalToCloud(true);
+      } else {
+        lastSavedFingerprint = getFingerprint(JSON.stringify(local));
+        setPillStatus('idle');
       }
-    } catch (_) {}
+    } catch (_) {
+      setPillStatus('idle');
+    }
   }
 
-  // Intercept localStorage writes to STATE_KEY so every ball triggers a verified cloud save
   const origSetItem = Storage.prototype.setItem;
   Storage.prototype.setItem = function (key, value) {
     origSetItem.apply(this, arguments);
     if (key === STATE_KEY && currentUser && !isLockHeldByOther()) {
+      const fp = getFingerprint(value);
+      if (fp === lastSavedFingerprint) return;
       hasUnsavedChanges = true;
       setPillStatus('saving');
       clearTimeout(saveTimer);
       saveTimer = setTimeout(() => {
         flushLocalToCloud(true);
-      }, 350);
+      }, 400);
     }
   };
 
-  // Claim lock whenever admin taps any scoring button
   document.addEventListener('click', (e) => {
     if (!currentUser || isLockHeldByOther()) return;
     if (e.target.closest('.keypad-card button')) {
@@ -215,12 +239,14 @@
     }
   }, true);
 
-  // Flush immediately when iPhone locks screen or switches apps
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') {
       hiddenAt = Date.now();
       if (hasUnsavedChanges) flushLocalToCloud(true);
     } else if (document.visibilityState === 'visible') {
+      // Clear any hung "Saving..." state from before switching apps
+      isSaving = false;
+      setPillStatus('idle');
       if (currentUser && !isLockHeldByOther()) {
         reconcileLocalVsCloud();
       } else if (hiddenAt && (Date.now() - hiddenAt) > 15000) {
@@ -252,7 +278,6 @@
       applyLockUI();
     }, () => {});
 
-    // Viewer heartbeat: refresh stale state if tab stayed open
     setInterval(() => {
       if (document.visibilityState === 'visible' && !currentUser) {
         getStateRef().get().catch(() => {});
