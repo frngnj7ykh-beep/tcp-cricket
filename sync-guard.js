@@ -1,5 +1,6 @@
 /* =========================================================
    TCP Cricket — Sync Guard, 1-Scorer Lock & Rollback Shield
+   (Zero MutationObserver — cannot freeze the page)
    ========================================================= */
 (function () {
   if (window.__TCP_SYNC_GUARD_LOADED__) return;
@@ -41,13 +42,17 @@
       color: #fef3c7; font-family: system-ui, -apple-system, sans-serif;
       font-size: 12px; font-weight: 600;
     }
-    #tcpsg-bar.open { display: flex; }
+    body.tcpsg-is-locked #tcpsg-bar { display: flex; }
+    body.tcpsg-is-locked .keypad-card {
+      pointer-events: none !important;
+      opacity: 0.42 !important;
+      filter: grayscale(0.5);
+    }
     #tcpsg-takeover {
       background: #f59e0b; color: #1c1917; border: none; border-radius: 8px;
       padding: 6px 10px; font-size: 12px; font-weight: 800; cursor: pointer;
       white-space: nowrap; flex-shrink: 0;
     }
-    .tcpsg-locked-pad { pointer-events: none !important; opacity: 0.42 !important; filter: grayscale(0.5); }
     #sync-status-pill { cursor: pointer; font-size: 11.5px; }
     #sync-status-pill::after { content: " ↻"; font-size: 12px; opacity: 0.9; }
     #sync-status-pill.tcpsg-saving { border-color: #f59e0b !important; color: #fde68a !important; }
@@ -78,7 +83,6 @@
     if (mode === 'saving') {
       pill.classList.add('tcpsg-saving');
       pill.textContent = '• Saving...';
-      // Failsafe: never let the pill stay stuck on "Saving..." if iOS pauses the network
       pillResetTimer = setTimeout(() => {
         isSaving = false;
         pill.classList.remove('tcpsg-saving', 'tcpsg-saved');
@@ -126,14 +130,13 @@
 
   function applyLockUI() {
     const locked = isLockHeldByOther();
-    bar.classList.toggle('open', locked);
+    document.body.classList.toggle('tcpsg-is-locked', locked);
     if (locked && lockData) {
       const who = lockData.userName || lockData.email || 'Another admin';
+      const nextMsg = `🔒 ${who} is scoring live (locked to prevent overwrite)`;
       const msg = document.getElementById('tcpsg-msg');
-      if (msg) msg.textContent = `🔒 ${who} is scoring live (locked to prevent overwrite)`;
+      if (msg && msg.textContent !== nextMsg) msg.textContent = nextMsg;
     }
-    const pad = document.querySelector('.keypad-card');
-    if (pad) pad.classList.toggle('tcpsg-locked-pad', locked);
   }
 
   async function claimLock() {
@@ -244,7 +247,6 @@
       hiddenAt = Date.now();
       if (hasUnsavedChanges) flushLocalToCloud(true);
     } else if (document.visibilityState === 'visible') {
-      // Clear any hung "Saving..." state from before switching apps
       isSaving = false;
       setPillStatus('idle');
       if (currentUser && !isLockHeldByOther()) {
@@ -286,5 +288,4 @@
   }
 
   boot();
-  new MutationObserver(applyLockUI).observe(document.body, { childList: true, subtree: true });
 })();
