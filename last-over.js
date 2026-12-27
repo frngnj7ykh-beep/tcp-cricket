@@ -1,12 +1,12 @@
 /* =========================================================
-   TCP Cricket — Last Completed Over Summary Strip (v2)
+   TCP Cricket — Last Completed Over Summary Strip (v3)
    ========================================================= */
 (function () {
   if (window.__TCP_LAST_OVER_LOADED__) return;
   window.__TCP_LAST_OVER_LOADED__ = true;
 
   const STATE_KEY = 'tcp_cricket_state_v3';
-  const CACHE_KEY = 'tcp_last_over_cache_v2';
+  const CACHE_KEY = 'tcp_last_over_cache_v3';
 
   const style = document.createElement('style');
   style.textContent = `
@@ -80,7 +80,6 @@
   function getLastOverFromState(inn) {
     if (!inn) return null;
 
-    // 1. Direct lastOver object
     if (inn.lastOver && Array.isArray(inn.lastOver.balls) && inn.lastOver.balls.length) {
       const runs = typeof inn.lastOver.runs === 'number'
         ? inn.lastOver.runs
@@ -88,7 +87,6 @@
       return { overNum: inn.lastOver.overNum || Math.floor((inn.balls || 0) / 6), balls: inn.lastOver.balls.map(ballLabel), runs };
     }
 
-    // 2. Array of completed overs
     const overArrays = [inn.completedOvers, inn.overHistory, inn.oversLog, inn.oversHistory, inn.overs];
     for (const arr of overArrays) {
       if (Array.isArray(arr) && arr.length) {
@@ -101,7 +99,6 @@
       }
     }
 
-    // 3. Flat ball-by-ball arrays
     const ballArrays = [inn.recentBalls, inn.ballHistory, inn.ballLog, inn.ballsLog, inn.timeline, inn.events, inn.allBalls, inn.deliveries];
     for (const arr of ballArrays) {
       if (Array.isArray(arr) && arr.length >= 6) {
@@ -130,19 +127,27 @@
     return null;
   }
 
+  // Reliable DOM lookup: finds the "THIS OVER" text node regardless of tag (span/div/p)
   function findThisOverContainer() {
-    const all = document.querySelectorAll('div, section, p');
-    for (const el of all) {
-      if (el.id === 'tcplo-row' || el.closest('#tcplo-row')) continue;
-      if (el.children.length <= 15 && /\bTHIS OVER\b/i.test(el.textContent || '')) {
-        let hasChildMatch = false;
-        for (const ch of el.children) {
-          if (/\bTHIS OVER\b/i.test(ch.textContent || '')) { hasChildMatch = true; break; }
-        }
-        if (!hasChildMatch) return el;
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walker.nextNode())) {
+      const txt = (node.nodeValue || '').trim();
+      if (!/^THIS OVER$/i.test(txt)) continue;
+      const el = node.parentElement;
+      if (!el || el.closest('#tcplo-row')) continue;
+      // If the element only holds the "THIS OVER" label (e.g. a <span>), return its parent row
+      if (el.parentElement && (el.textContent || '').trim().toUpperCase() === 'THIS OVER') {
+        return el.parentElement;
       }
+      return el;
     }
     return null;
+  }
+
+  function getCompletedOversFromDOM() {
+    const m = (document.body.innerText || '').match(/\((\d+)\.\d+\s*\/\s*\d+\s*ov\)/i);
+    return m ? parseInt(m[1], 10) : 0;
   }
 
   function updateLastOver() {
@@ -155,8 +160,8 @@
     const inn = m.innings[m.currentInnings];
     if (!inn) return;
 
-    const totalBalls = typeof inn.balls === 'number' ? inn.balls : (typeof inn.legalBalls === 'number' ? inn.legalBalls : 0);
-    const completedOvers = Math.floor(totalBalls / 6);
+    const stateBalls = typeof inn.balls === 'number' ? inn.balls : (typeof inn.legalBalls === 'number' ? inn.legalBalls : 0);
+    const completedOvers = Math.max(Math.floor(stateBalls / 6), getCompletedOversFromDOM());
     const currentRuns = typeof inn.runs === 'number' ? inn.runs : 0;
 
     const key = `${m.id || 'm'}_${m.currentInnings || 0}`;
@@ -170,7 +175,6 @@
     const isWaiting = /waiting for ball/i.test(rawText) || !rawText;
     const tokens = isWaiting ? [] : rawText.split(/\s+/).filter(Boolean);
 
-    // Detect when an over just completed
     if (completedOvers > c.lastCompletedOvers) {
       const balls = c.liveBalls.length ? c.liveBalls.slice() : [];
       const runs = balls.length ? balls.reduce((s, b) => s + ballRuns(b), 0) : Math.max(0, currentRuns - (c.runsAtLastOver || 0));
