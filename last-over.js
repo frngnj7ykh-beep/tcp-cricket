@@ -1,5 +1,5 @@
 /* =========================================================
-   TCP Cricket — Last Completed Over Summary Strip (v3)
+   TCP Cricket — Last Completed Over Summary Strip (v4 Safe)
    ========================================================= */
 (function () {
   if (window.__TCP_LAST_OVER_LOADED__) return;
@@ -7,6 +7,8 @@
 
   const STATE_KEY = 'tcp_cricket_state_v3';
   const CACHE_KEY = 'tcp_last_over_cache_v3';
+  let lastRenderedHtml = '';
+  let debounceTimer = null;
 
   const style = document.createElement('style');
   style.textContent = `
@@ -127,7 +129,6 @@
     return null;
   }
 
-  // Reliable DOM lookup: finds the "THIS OVER" text node regardless of tag (span/div/p)
   function findThisOverContainer() {
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     let node;
@@ -136,7 +137,6 @@
       if (!/^THIS OVER$/i.test(txt)) continue;
       const el = node.parentElement;
       if (!el || el.closest('#tcplo-row')) continue;
-      // If the element only holds the "THIS OVER" label (e.g. a <span>), return its parent row
       if (el.parentElement && (el.textContent || '').trim().toUpperCase() === 'THIS OVER') {
         return el.parentElement;
       }
@@ -183,7 +183,7 @@
       c.runsAtLastOver = currentRuns;
       c.liveBalls = tokens;
       writeCache(cache);
-    } else if (tokens.length) {
+    } else if (tokens.length && tokens.join(',') !== (c.liveBalls || []).join(',')) {
       c.liveBalls = tokens;
       writeCache(cache);
     }
@@ -193,26 +193,40 @@
 
     let row = document.getElementById('tcplo-row');
     if (!lastOver) {
-      if (row) row.remove();
+      if (row) { row.remove(); lastRenderedHtml = ''; }
       return;
     }
 
-    if (!row) {
-      row = document.createElement('div');
-      row.id = 'tcplo-row';
-      thisOverEl.insertAdjacentElement('afterend', row);
-    }
-
     const ballsHtml = (lastOver.balls || []).map(b => `<span class="tcplo-ball ${ballClass(b)}">${b}</span>`).join('');
-    row.innerHTML = `
+    const nextHtml = `
       <div class="tcplo-left">
         <span class="tcplo-lbl">Last Over${lastOver.overNum ? ` (Ov ${lastOver.overNum})` : ''}</span>
         ${ballsHtml ? `<div class="tcplo-balls">${ballsHtml}</div>` : ''}
       </div>
       <span class="tcplo-total">${lastOver.runs} ${lastOver.runs === 1 ? 'run' : 'runs'}</span>
     `;
+
+    // Only touch the DOM if the content actually changed (prevents infinite loop)
+    if (row && nextHtml === lastRenderedHtml) return;
+
+    if (!row) {
+      row = document.createElement('div');
+      row.id = 'tcplo-row';
+      thisOverEl.insertAdjacentElement('afterend', row);
+    }
+    row.innerHTML = nextHtml;
+    lastRenderedHtml = nextHtml;
   }
 
-  updateLastOver();
-  new MutationObserver(updateLastOver).observe(document.body, { childList: true, subtree: true });
+  function scheduleUpdate() {
+    clearTimeout(debounceTimer);
+    debounceTimer = setTimeout(updateLastOver, 200);
+  }
+
+  scheduleUpdate();
+  new MutationObserver((mutations) => {
+    // Ignore mutations inside our own Last Over strip
+    const relevant = mutations.some(m => !(m.target && m.target.closest && m.target.closest('#tcplo-row')));
+    if (relevant) scheduleUpdate();
+  }).observe(document.body, { childList: true, subtree: true });
 })();
