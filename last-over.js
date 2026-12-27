@@ -1,13 +1,12 @@
 /* =========================================================
-   TCP Cricket — Last Completed Over Summary Strip
-   Add 'last-over.js' to the auto-loader array in index.html
+   TCP Cricket — Last Completed Over Summary Strip (v2)
    ========================================================= */
 (function () {
   if (window.__TCP_LAST_OVER_LOADED__) return;
   window.__TCP_LAST_OVER_LOADED__ = true;
 
   const STATE_KEY = 'tcp_cricket_state_v3';
-  const CACHE_KEY = 'tcp_last_over_cache_v1';
+  const CACHE_KEY = 'tcp_last_over_cache_v2';
 
   const style = document.createElement('style');
   style.textContent = `
@@ -42,11 +41,9 @@
   function readState() {
     try { return JSON.parse(localStorage.getItem(STATE_KEY) || '{}'); } catch (_) { return {}; }
   }
-
   function readCache() {
     try { return JSON.parse(localStorage.getItem(CACHE_KEY) || '{}'); } catch (_) { return {}; }
   }
-
   function writeCache(obj) {
     try { localStorage.setItem(CACHE_KEY, JSON.stringify(obj)); } catch (_) {}
   }
@@ -80,26 +77,34 @@
     return '';
   }
 
-  function getLastOverFromState(m, inn) {
+  function getLastOverFromState(inn) {
     if (!inn) return null;
 
-    // 1. Check if innings stores completed overs directly
-    const overArrays = [inn.completedOvers, inn.overHistory, inn.oversLog, inn.oversHistory];
+    // 1. Direct lastOver object
+    if (inn.lastOver && Array.isArray(inn.lastOver.balls) && inn.lastOver.balls.length) {
+      const runs = typeof inn.lastOver.runs === 'number'
+        ? inn.lastOver.runs
+        : inn.lastOver.balls.reduce((s, b) => s + ballRuns(b), 0);
+      return { overNum: inn.lastOver.overNum || Math.floor((inn.balls || 0) / 6), balls: inn.lastOver.balls.map(ballLabel), runs };
+    }
+
+    // 2. Array of completed overs
+    const overArrays = [inn.completedOvers, inn.overHistory, inn.oversLog, inn.oversHistory, inn.overs];
     for (const arr of overArrays) {
       if (Array.isArray(arr) && arr.length) {
         const last = arr[arr.length - 1];
-        const balls = Array.isArray(last) ? last : (last.balls || last.deliveries || []);
-        if (balls.length) {
-          const runs = typeof last.runs === 'number' ? last.runs : balls.reduce((s, b) => s + ballRuns(b), 0);
+        const balls = Array.isArray(last) ? last : (last && (last.balls || last.deliveries));
+        if (Array.isArray(balls) && balls.length) {
+          const runs = (last && typeof last.runs === 'number') ? last.runs : balls.reduce((s, b) => s + ballRuns(b), 0);
           return { overNum: arr.length, balls: balls.map(ballLabel), runs };
         }
       }
     }
 
-    // 2. Check flat ball-by-ball history arrays
-    const ballArrays = [inn.ballHistory, inn.ballLog, inn.ballsLog, inn.timeline, inn.events, inn.allBalls];
+    // 3. Flat ball-by-ball arrays
+    const ballArrays = [inn.recentBalls, inn.ballHistory, inn.ballLog, inn.ballsLog, inn.timeline, inn.events, inn.allBalls, inn.deliveries];
     for (const arr of ballArrays) {
-      if (Array.isArray(arr) && arr.length) {
+      if (Array.isArray(arr) && arr.length >= 6) {
         const overs = [];
         let cur = [];
         let legal = 0;
@@ -129,8 +134,7 @@
     const all = document.querySelectorAll('div, section, p');
     for (const el of all) {
       if (el.id === 'tcplo-row' || el.closest('#tcplo-row')) continue;
-      if (el.children.length <= 12 && /\bTHIS OVER\b/i.test(el.textContent || '')) {
-        // Pick the tightest wrapper containing "THIS OVER"
+      if (el.children.length <= 15 && /\bTHIS OVER\b/i.test(el.textContent || '')) {
         let hasChildMatch = false;
         for (const ch of el.children) {
           if (/\bTHIS OVER\b/i.test(ch.textContent || '')) { hasChildMatch = true; break; }
@@ -151,36 +155,40 @@
     const inn = m.innings[m.currentInnings];
     if (!inn) return;
 
+    const totalBalls = typeof inn.balls === 'number' ? inn.balls : (typeof inn.legalBalls === 'number' ? inn.legalBalls : 0);
+    const completedOvers = Math.floor(totalBalls / 6);
+    const currentRuns = typeof inn.runs === 'number' ? inn.runs : 0;
+
     const key = `${m.id || 'm'}_${m.currentInnings || 0}`;
     const cache = readCache();
-    if (!cache[key]) cache[key] = { liveBalls: [], lastOver: null, lastCompletedOvers: 0 };
+    if (!cache[key]) {
+      cache[key] = { liveBalls: [], lastOver: null, lastCompletedOvers: 0, runsAtLastOver: 0 };
+    }
+    const c = cache[key];
 
-    // Track completed over count from innings state
-    const completedOvers = Math.floor((inn.balls || inn.legalBalls || 0) / 6);
-
-    // Snapshot current over balls from DOM while being bowled (fallback if state doesn't store past overs)
     const rawText = (thisOverEl.textContent || '').replace(/THIS OVER/i, '').trim();
     const isWaiting = /waiting for ball/i.test(rawText) || !rawText;
-    if (!isWaiting) {
-      const tokens = rawText.split(/\s+/).filter(Boolean);
-      if (tokens.length) {
-        cache[key].liveBalls = tokens;
-        writeCache(cache);
-      }
-    } else if (completedOvers > 0 && cache[key].liveBalls && cache[key].liveBalls.length && cache[key].lastCompletedOvers !== completedOvers) {
-      const balls = cache[key].liveBalls.slice();
-      const runs = balls.reduce((s, b) => s + ballRuns(b), 0);
-      cache[key].lastOver = { overNum: completedOvers, balls, runs };
-      cache[key].lastCompletedOvers = completedOvers;
-      cache[key].liveBalls = [];
+    const tokens = isWaiting ? [] : rawText.split(/\s+/).filter(Boolean);
+
+    // Detect when an over just completed
+    if (completedOvers > c.lastCompletedOvers) {
+      const balls = c.liveBalls.length ? c.liveBalls.slice() : [];
+      const runs = balls.length ? balls.reduce((s, b) => s + ballRuns(b), 0) : Math.max(0, currentRuns - (c.runsAtLastOver || 0));
+      c.lastOver = { overNum: completedOvers, balls, runs };
+      c.lastCompletedOvers = completedOvers;
+      c.runsAtLastOver = currentRuns;
+      c.liveBalls = tokens;
+      writeCache(cache);
+    } else if (tokens.length) {
+      c.liveBalls = tokens;
       writeCache(cache);
     }
 
-    const fromState = getLastOverFromState(m, inn);
-    const lastOver = fromState || (completedOvers > 0 ? cache[key].lastOver : null);
+    const fromState = getLastOverFromState(inn);
+    const lastOver = fromState || (completedOvers > 0 ? c.lastOver : null);
 
     let row = document.getElementById('tcplo-row');
-    if (!lastOver || !lastOver.balls || !lastOver.balls.length) {
+    if (!lastOver) {
       if (row) row.remove();
       return;
     }
@@ -191,11 +199,11 @@
       thisOverEl.insertAdjacentElement('afterend', row);
     }
 
-    const ballsHtml = lastOver.balls.map(b => `<span class="tcplo-ball ${ballClass(b)}">${b}</span>`).join('');
+    const ballsHtml = (lastOver.balls || []).map(b => `<span class="tcplo-ball ${ballClass(b)}">${b}</span>`).join('');
     row.innerHTML = `
       <div class="tcplo-left">
         <span class="tcplo-lbl">Last Over${lastOver.overNum ? ` (Ov ${lastOver.overNum})` : ''}</span>
-        <div class="tcplo-balls">${ballsHtml}</div>
+        ${ballsHtml ? `<div class="tcplo-balls">${ballsHtml}</div>` : ''}
       </div>
       <span class="tcplo-total">${lastOver.runs} ${lastOver.runs === 1 ? 'run' : 'runs'}</span>
     `;
