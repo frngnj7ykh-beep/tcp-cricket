@@ -30,31 +30,38 @@
 
   const style = document.createElement('style');
   style.textContent = `
-    .tcpbf-btn { margin-left: auto; padding: 4px 8px; font-size: 11px; font-weight: 700; border-radius: 7px; background: #1f2937; color: #f8fafc; border: 1px solid #334155; cursor: pointer; flex-shrink: 0; }
+    .tcpbf-btn {
+      margin-left: auto; padding: 3px 8px; font-size: 10.5px; font-weight: 800;
+      border-radius: 999px; background: var(--subtle); color: var(--text-sec);
+      border: 1px solid var(--border-light); cursor: pointer; flex-shrink: 0;
+      transition: border-color 0.15s ease, color 0.15s ease;
+    }
+    .tcpbf-btn:hover { border-color: var(--emerald); color: var(--emerald-bright); }
     .tcpbf-handover-btn {
-      width: 100%; padding: 9px 12px; border-radius: 10px;
-      background: rgba(245, 158, 11, 0.16); border: 1px solid rgba(245, 158, 11, 0.4);
-      color: #fbbf24; font-size: 12.5px; font-weight: 800;
+      width: 100%; padding: 9px 12px; border-radius: 11px;
+      background: var(--amber-bg); border: 1px solid var(--amber-border);
+      color: var(--amber-bright); font-size: 12.5px; font-weight: 800;
       display: flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer;
     }
-    #tcpbf-modal { position: fixed; inset: 0; z-index: 10020; background: rgba(2,6,23,0.88); display: none; align-items: center; justify-content: center; padding: 14px; font-family: system-ui, -apple-system, sans-serif; }
+    .tcpbf-handover-btn svg { width: 15px; height: 15px; flex-shrink: 0; }
+    #tcpbf-modal { position: fixed; inset: 0; z-index: 10020; background: rgba(2,6,23,0.72); backdrop-filter: blur(4px); display: none; align-items: center; justify-content: center; padding: 14px; font-family: system-ui, -apple-system, sans-serif; }
     #tcpbf-modal.open { display: flex; }
-    .tcpbf-box { width: 100%; max-width: 440px; max-height: 86dvh; max-height: 86vh; display: flex; flex-direction: column; background: #111827; border: 1px solid #334155; border-radius: 16px; color: #f8fafc; overflow: hidden; }
-    .tcpbf-head { display: flex; justify-content: space-between; align-items: center; padding: 13px 16px; border-bottom: 1px solid #1f2937; font-weight: 800; font-size: 15px; }
-    .tcpbf-close { background: #1f2937; color: #f8fafc; border: none; border-radius: 8px; width: 30px; height: 30px; font-size: 15px; cursor: pointer; }
+    .tcpbf-box { width: 100%; max-width: 440px; max-height: 86dvh; max-height: 86vh; display: flex; flex-direction: column; background: var(--card); border: 1px solid var(--border-light); border-radius: 18px; color: var(--text); overflow: hidden; box-shadow: var(--shadow-lg); }
+    .tcpbf-head { display: flex; justify-content: space-between; align-items: center; padding: 13px 16px; border-bottom: 1px solid var(--border); font-weight: 800; font-size: 15px; }
+    .tcpbf-close { background: var(--subtle); color: var(--text); border: 1px solid var(--border); border-radius: 9px; width: 30px; height: 30px; font-size: 14px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
     .tcpbf-body { padding: 12px 14px calc(14px + env(safe-area-inset-bottom, 0px)); overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
-    .tcpbf-banner { background: rgba(245,158,11,0.16); border: 1px solid rgba(245,158,11,0.36); border-radius: 10px; padding: 10px 12px; display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; font-weight: 700; color: #fef3c7; }
-    .tcpbf-retire-btn { background: #10b981; color: #022c22; border: none; border-radius: 8px; padding: 6px 10px; font-size: 11.5px; font-weight: 800; cursor: pointer; white-space: nowrap; }
+    .tcpbf-banner { background: var(--amber-bg); border: 1px solid var(--amber-border); border-radius: 11px; padding: 10px 12px; display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; font-weight: 700; color: var(--amber-bright); }
+    .tcpbf-retire-btn { background: var(--emerald-dark); color: #ffffff; border: none; border-radius: 8px; padding: 6px 10px; font-size: 11.5px; font-weight: 800; cursor: pointer; white-space: nowrap; }
     .tcpbf-toggle-row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-    .tcpbf-toggle { padding: 8px; border-radius: 9px; background: #0d1526; border: 1px solid #334155; color: #cbd5e1; font-size: 12px; font-weight: 700; cursor: pointer; text-align: center; }
-    .tcpbf-toggle.active { background: rgba(245, 158, 11, 0.2); border-color: #f59e0b; color: #fbbf24; }
-    .tcpbf-row { width: 100%; padding: 9px 12px; border-radius: 10px; background: #0d1526; border: 1px solid #334155; display: flex; align-items: center; justify-content: space-between; gap: 8px; text-align: left; color: #f8fafc; cursor: pointer; }
-    .tcpbf-row:hover:not(:disabled) { border-color: #10b981; }
+    .tcpbf-toggle { padding: 8px; border-radius: 10px; background: var(--card-2); border: 1px solid var(--border-light); color: var(--text-sec); font-size: 12px; font-weight: 700; cursor: pointer; text-align: center; }
+    .tcpbf-toggle.active { background: var(--amber-bg); border-color: var(--amber); color: var(--amber-bright); }
+    .tcpbf-row { width: 100%; padding: 9px 12px; border-radius: 11px; background: var(--card-2); border: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; gap: 8px; text-align: left; color: var(--text); cursor: pointer; }
+    .tcpbf-row:hover:not(:disabled) { border-color: var(--emerald); }
     .tcpbf-row:disabled { opacity: 0.45; cursor: not-allowed; }
     .tcpbf-tag { font-size: 10px; font-weight: 800; padding: 2px 7px; border-radius: 999px; white-space: nowrap; }
     .tcpbf-add { display: flex; gap: 6px; margin-top: 4px; }
-    .tcpbf-inp { flex: 1; background: #0d1526; border: 1px solid #334155; border-radius: 9px; padding: 8px 10px; color: #f8fafc; font-size: 16px; }
-    .tcpbf-add-btn { background: #10b981; color: #022c22; border: none; border-radius: 9px; padding: 8px 12px; font-size: 12px; font-weight: 800; cursor: pointer; }
+    .tcpbf-inp { flex: 1; background: var(--input); border: 1px solid var(--border-light); border-radius: 10px; padding: 8px 10px; color: var(--text); font-size: 16px; }
+    .tcpbf-add-btn { background: var(--emerald-dark); color: #ffffff; border: none; border-radius: 10px; padding: 8px 12px; font-size: 12px; font-weight: 800; cursor: pointer; }
   `;
   document.head.appendChild(style);
 
@@ -126,15 +133,15 @@
     const activeNames = [striker.name.toLowerCase(), nonStriker.name.toLowerCase()];
     const allNames = getFullBattingSquad(m, inn);
 
-    document.getElementById('tcpbf-title').textContent = '🏏 Hand Over Bat';
+    document.getElementById('tcpbf-title').textContent = 'Hand Over Bat';
     const body = document.getElementById('tcpbf-body');
     body.innerHTML = `
-      <div style="font-size:11.5px;color:#94a3b8;">1. Who is stepping off (Not Out)?</div>
+      <div style="font-size:11.5px;color:var(--muted);">1. Who is stepping off (Not Out)?</div>
       <div class="tcpbf-toggle-row">
         <button type="button" class="tcpbf-toggle ${role === 'striker' ? 'active' : ''}" id="tcpbf-ho-str">${esc(striker.name)} * (${Number(striker.runs) || 0})</button>
         <button type="button" class="tcpbf-toggle ${role === 'nonstriker' ? 'active' : ''}" id="tcpbf-ho-non">${esc(nonStriker.name)} (${Number(nonStriker.runs) || 0})</button>
       </div>
-      <div style="font-size:11.5px;color:#94a3b8;margin-top:4px;">2. Tap next player coming in to bat:</div>
+      <div style="font-size:11.5px;color:var(--muted);margin-top:4px;">2. Tap next player coming in to bat:</div>
       <div id="tcpbf-list" style="display:flex;flex-direction:column;gap:6px;"></div>
       <div class="tcpbf-add">
         <input id="tcpbf-late-inp" class="tcpbf-inp" placeholder="+ Add new player..." />
@@ -150,18 +157,18 @@
       if (activeNames.includes(name.toLowerCase())) return;
       const ex = inn.batters.find(b => b.name.toLowerCase() === name.toLowerCase());
       const isDismissed = Boolean(ex && ex.out && !ex.retiredHurt);
-      let tagText = 'Yet to Bat', tagStyle = 'background:rgba(16,185,129,0.16);color:#34d399;';
+      let tagText = 'Yet to Bat', tagStyle = 'background:var(--emerald-bg);color:var(--emerald-bright);';
       let sub = '0 (0b)';
       if (ex) {
         sub = `${Number(ex.runs) || 0} (${Number(ex.balls) || 0}b)`;
-        if (ex.retiredHurt) { tagText = 'Retired — Return'; tagStyle = 'background:rgba(245,158,11,0.18);color:#fbbf24;'; }
-        else if (isDismissed) { tagText = 'Out'; tagStyle = 'background:rgba(225,29,72,0.18);color:#fb7185;'; }
+        if (ex.retiredHurt) { tagText = 'Retired — Return'; tagStyle = 'background:var(--amber-bg);color:var(--amber-bright);'; }
+        else if (isDismissed) { tagText = 'Out'; tagStyle = 'background:var(--rose-bg);color:var(--rose-bright);'; }
       }
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'tcpbf-row';
       btn.disabled = isDismissed;
-      btn.innerHTML = `<div><div style="font-weight:700;font-size:13.5px;">${esc(name)}</div><div style="font-size:11px;color:#94a3b8;">${esc(sub)}</div></div><span class="tcpbf-tag" style="${tagStyle}">${esc(tagText)}</span>`;
+      btn.innerHTML = `<div><div style="font-weight:700;font-size:13.5px;">${esc(name)}</div><div style="font-size:11px;color:var(--muted);">${esc(sub)}</div></div><span class="tcpbf-tag" style="${tagStyle}">${esc(tagText)}</span>`;
       if (!isDismissed) btn.onclick = () => selectBatter(role, name, true);
       listEl.appendChild(btn);
     });
@@ -194,7 +201,7 @@
         <span>Stepping off so someone else can bat?</span>
         <button type="button" class="tcpbf-retire-btn" id="tcpbf-retire-now">Hand Over Bat</button>
       </div>
-      <div style="font-size:11.5px;color:#94a3b8;">Or fix wrong batter from <strong>${esc(inn.battingTeam)}</strong>:</div>
+      <div style="font-size:11.5px;color:var(--muted);">Or fix wrong batter from <strong>${esc(inn.battingTeam)}</strong>:</div>
       <div id="tcpbf-list" style="display:flex;flex-direction:column;gap:6px;"></div>
       <div class="tcpbf-add">
         <input id="tcpbf-late-inp" class="tcpbf-inp" placeholder="+ Add late player..." />
@@ -207,19 +214,19 @@
       if (name.toLowerCase() === otherName) return;
       const ex = inn.batters.find(b => b.name.toLowerCase() === name.toLowerCase());
       const isDismissed = Boolean(ex && ex.out && !ex.retiredHurt);
-      let tagText = 'Yet to Bat', tagStyle = 'background:rgba(16,185,129,0.16);color:#34d399;';
+      let tagText = 'Yet to Bat', tagStyle = 'background:var(--emerald-bg);color:var(--emerald-bright);';
       let sub = '0 (0b)';
       if (ex) {
         sub = `${Number(ex.runs) || 0} (${Number(ex.balls) || 0}b)`;
-        if (ex.retiredHurt) { tagText = 'Retired — Return'; tagStyle = 'background:rgba(245,158,11,0.18);color:#fbbf24;'; }
-        else if (isDismissed) { tagText = 'Out'; tagStyle = 'background:rgba(225,29,72,0.18);color:#fb7185;'; }
-        else if (name.toLowerCase() === curBat.name.toLowerCase()) { tagText = 'Current'; tagStyle = 'background:rgba(56,189,248,0.18);color:#38bdf8;'; }
+        if (ex.retiredHurt) { tagText = 'Retired — Return'; tagStyle = 'background:var(--amber-bg);color:var(--amber-bright);'; }
+        else if (isDismissed) { tagText = 'Out'; tagStyle = 'background:var(--rose-bg);color:var(--rose-bright);'; }
+        else if (name.toLowerCase() === curBat.name.toLowerCase()) { tagText = 'Current'; tagStyle = 'background:var(--sky-bg);color:var(--sky);'; }
       }
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'tcpbf-row';
       btn.disabled = isDismissed;
-      btn.innerHTML = `<div><div style="font-weight:700;font-size:13.5px;">${esc(name)}</div><div style="font-size:11px;color:#94a3b8;">${esc(sub)}</div></div><span class="tcpbf-tag" style="${tagStyle}">${esc(tagText)}</span>`;
+      btn.innerHTML = `<div><div style="font-weight:700;font-size:13.5px;">${esc(name)}</div><div style="font-size:11px;color:var(--muted);">${esc(sub)}</div></div><span class="tcpbf-tag" style="${tagStyle}">${esc(tagText)}</span>`;
       if (!isDismissed) btn.onclick = () => selectBatter(role, name, false);
       listEl.appendChild(btn);
     });
@@ -314,7 +321,7 @@
       const hoBtn = document.createElement('button');
       hoBtn.type = 'button';
       hoBtn.className = 'tcpbf-handover-btn';
-      hoBtn.textContent = '🏏 Hand Over Bat (Retire & Next Batter)';
+      hoBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3h5v5"></path><path d="M4 20L21 3"></path><path d="M21 16v5h-5"></path><path d="M15 15l6 6"></path><path d="M4 4l5 5"></path></svg><span>Hand Over Bat (Retire &amp; Next Batter)</span>';
       hoBtn.onclick = () => openHandOverModal('striker');
       keypad.appendChild(hoBtn);
     }

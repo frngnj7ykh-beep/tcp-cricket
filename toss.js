@@ -25,44 +25,45 @@
   const style = document.createElement('style');
   style.textContent = `
     #tcptoss-view {
-      max-width: 820px; margin: 0 auto; padding: 12px 10px 90px;
+      max-width: 820px; margin: 0 auto; padding: 12px 10px calc(104px + env(safe-area-inset-bottom, 0px));
       display: none; font-family: system-ui, -apple-system, sans-serif;
     }
     #tcptoss-view.open { display: block; }
 
     .tcptoss-card {
-      background: radial-gradient(circle at top, #17253e 0%, #0b1120 75%);
-      border: 1px solid #334155; border-radius: 20px; color: #f8fafc;
-      overflow: hidden; box-shadow: 0 18px 45px rgba(0, 0, 0, 0.55);
+      background: var(--card);
+      border: 1px solid var(--border); border-radius: 20px; color: var(--text);
+      overflow: hidden; box-shadow: var(--shadow-md);
     }
     .tcptoss-head {
       display: flex; justify-content: space-between; align-items: center;
-      padding: 14px 16px; border-bottom: 1px solid rgba(51, 65, 85, 0.7);
-      font-weight: 900; font-size: 15px; color: #fde047;
+      padding: 14px 16px; border-bottom: 1px solid var(--border);
+      background: var(--card-2);
+      font-weight: 800; font-size: 15px; color: var(--amber-bright);
     }
     .tcptoss-body { padding: 14px 16px 20px; display: flex; flex-direction: column; gap: 14px; }
     .tcptoss-label {
       font-size: 11px; font-weight: 800; text-transform: uppercase;
-      letter-spacing: 0.06em; color: #94a3b8; margin-bottom: 6px;
+      letter-spacing: 0.06em; color: var(--muted); margin-bottom: 6px;
     }
     .tcptoss-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
     .tcptoss-select, .tcptoss-input {
-      width: 100%; background: #0d1526; border: 1px solid #334155;
-      border-radius: 10px; padding: 9px 10px; color: #f8fafc; font-size: 13px;
+      width: 100%; background: var(--input); border: 1px solid var(--border-light);
+      border-radius: 10px; padding: 9px 10px; color: var(--text); font-size: 14px;
       font-weight: 700; outline: none;
     }
-    .tcptoss-select:focus, .tcptoss-input:focus { border-color: #facc15; }
+    .tcptoss-select:focus, .tcptoss-input:focus { border-color: var(--amber); }
     .tcptoss-input { margin-top: 6px; }
 
     .tcptoss-opt {
-      padding: 10px; border-radius: 11px; background: #0d1526;
-      border: 1px solid #334155; color: #cbd5e1; font-size: 12.5px; font-weight: 800;
+      padding: 10px; border-radius: 11px; background: var(--card-2);
+      border: 1px solid var(--border-light); color: var(--text-sec); font-size: 12.5px; font-weight: 800;
       cursor: pointer; text-align: center; transition: all 0.15s ease;
       white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     }
     .tcptoss-opt.active {
-      background: rgba(234, 179, 8, 0.18); border-color: #facc15; color: #fef08a;
-      box-shadow: 0 0 0 1px rgba(250, 204, 21, 0.35);
+      background: var(--amber-bg); border-color: var(--amber); color: var(--amber-bright);
+      box-shadow: 0 0 0 1px var(--amber-border);
     }
 
     /* 3D Coin Stage */
@@ -108,7 +109,7 @@
     .tcptoss-face-sub { font-size: 9px; font-weight: 900; letter-spacing: 0.12em; opacity: 0.8; margin-top: 2px; }
     .tcptoss-shadow {
       width: 116px; height: 18px; border-radius: 50%; margin-top: 14px;
-      background: radial-gradient(ellipse at center, rgba(0, 0, 0, 0.7) 0%, rgba(0, 0, 0, 0) 72%);
+      background: radial-gradient(ellipse at center, rgba(0, 0, 0, 0.55) 0%, rgba(0, 0, 0, 0) 72%);
       transform: scale(1); opacity: 0.85;
     }
 
@@ -152,7 +153,7 @@
     }
     .tcptoss-flip-btn:disabled { opacity: 0.5; cursor: not-allowed; }
     .tcptoss-result-card {
-      background: rgba(16, 185, 129, 0.14); border: 1px solid rgba(16, 185, 129, 0.4);
+      background: var(--emerald-bg); border: 1px solid var(--emerald-border);
       border-radius: 14px; padding: 14px; text-align: center;
       display: flex; flex-direction: column; gap: 10px;
     }
@@ -161,8 +162,8 @@
     }
     .tcptoss-bat { background: linear-gradient(135deg, #10b981, #059669); color: #ffffff; }
     .tcptoss-bowl { background: linear-gradient(135deg, #0284c7, #0369a1); color: #ffffff; }
-    .tcptoss-wa { background: #25d366; color: #052e16; text-decoration: none; display: inline-flex; align-items: center; justify-content: center; }
-    .tcptoss-again { background: #1f2937; color: #cbd5e1; border: 1px solid #334155; padding: 8px; border-radius: 9px; font-size: 12px; font-weight: 700; cursor: pointer; }
+    .tcptoss-wa { background: var(--wa-green); color: #052e16; text-decoration: none; display: inline-flex; align-items: center; justify-content: center; }
+    .tcptoss-again { background: var(--subtle); color: var(--text-sec); border: 1px solid var(--border-light); padding: 8px; border-radius: 9px; font-size: 12px; font-weight: 700; cursor: pointer; }
   `;
   document.head.appendChild(style);
 
@@ -177,8 +178,11 @@
   view.innerHTML = `
     <div class="tcptoss-card">
       <div class="tcptoss-head">
-        <span>🪙 TCP Official 3D Coin Toss</span>
-        <span style="font-size:11px;color:#94a3b8;font-weight:700;">Fair 50/50 Random</span>
+        <span style="display:inline-flex;align-items:center;gap:7px;">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v10M9.5 9.5a2.5 2.5 0 0 1 5 0c0 2-5 2-5 4a2.5 2.5 0 0 0 5 0"></path></svg>
+          TCP Official 3D Coin Toss
+        </span>
+        <span style="font-size:11px;color:var(--muted);font-weight:700;">Fair 50/50 Random</span>
       </div>
       <div class="tcptoss-body">
         <div>
@@ -206,8 +210,8 @@
         <div>
           <div class="tcptoss-label">3. Captain's Call</div>
           <div class="tcptoss-grid-2">
-            <button type="button" class="tcptoss-opt active" id="tcptoss-call-H">👑 HEADS</button>
-            <button type="button" class="tcptoss-opt" id="tcptoss-call-T">🏏 TAILS</button>
+            <button type="button" class="tcptoss-opt active" id="tcptoss-call-H">HEADS</button>
+            <button type="button" class="tcptoss-opt" id="tcptoss-call-T">TAILS</button>
           </div>
         </div>
 
@@ -230,7 +234,7 @@
           <div class="tcptoss-shadow" id="tcptoss-shadow"></div>
         </div>
 
-        <button type="button" class="tcptoss-flip-btn" id="tcptoss-flip-btn">🪙 FLIP COIN</button>
+        <button type="button" class="tcptoss-flip-btn" id="tcptoss-flip-btn">FLIP COIN</button>
         <div id="tcptoss-result-wrap" style="display:none;"></div>
       </div>
     </div>
@@ -374,20 +378,27 @@
     void coin.offsetWidth;
   }
 
+  function syncTossActive() {
+    document.querySelectorAll('.nav-tab').forEach(t => t.classList.toggle('active', t.id === 'nav-more'));
+    const tabBtn = document.getElementById('nav-toss');
+    if (tabBtn) tabBtn.classList.add('active');
+  }
+
   function openTossTab() {
     mountView();
     loadSavedTeams();
     isTossOpen = true;
+    const sheet = document.getElementById('more-sheet-backdrop');
+    if (sheet) sheet.classList.remove('open');
     const main = document.getElementById('app-main');
     if (main) main.style.display = 'none';
     const pickerView = document.getElementById('tcppick-view');
     if (pickerView) pickerView.classList.remove('open');
+    const pickerTab = document.getElementById('nav-picker');
+    if (pickerTab) pickerTab.classList.remove('active');
     view.classList.add('open');
 
-    document.querySelectorAll('.nav-tab').forEach(t => t.classList.remove('active'));
-    const tabBtn = document.getElementById('nav-toss');
-    if (tabBtn) tabBtn.classList.add('active');
-
+    syncTossActive();
     populateTeamDropdowns();
     scrollTopSafe();
   }
@@ -447,13 +458,13 @@
       resWrap.innerHTML = `
         <div class="tcptoss-result-card">
           <div>
-            <div style="font-size:11.5px;font-weight:800;color:#fde047;letter-spacing:0.06em;">IT'S ${esc(lastOutcome.toUpperCase())}!</div>
-            <div style="font-size:17px;font-weight:900;color:#34d399;margin-top:2px;">🏆 ${esc(winnerName)} won the toss!</div>
-            <div style="font-size:12px;color:#cbd5e1;margin-top:3px;">What did ${esc(winnerName)} choose?</div>
+            <div style="font-size:11.5px;font-weight:800;color:var(--amber-bright);letter-spacing:0.06em;">IT'S ${esc(lastOutcome.toUpperCase())}!</div>
+            <div style="font-size:17px;font-weight:900;color:var(--emerald-bright);margin-top:2px;">${esc(winnerName)} won the toss!</div>
+            <div style="font-size:12px;color:var(--text-sec);margin-top:3px;">What did ${esc(winnerName)} choose?</div>
           </div>
           <div class="tcptoss-grid-2">
-            <button type="button" class="tcptoss-act-btn tcptoss-bat" id="tcptoss-choose-bat">🏏 Bat First</button>
-            <button type="button" class="tcptoss-act-btn tcptoss-bowl" id="tcptoss-choose-bowl">⚾ Bowl First</button>
+            <button type="button" class="tcptoss-act-btn tcptoss-bat" id="tcptoss-choose-bat">Bat First</button>
+            <button type="button" class="tcptoss-act-btn tcptoss-bowl" id="tcptoss-choose-bowl">Bowl First</button>
           </div>
           <button type="button" class="tcptoss-again" id="tcptoss-again">↻ Flip Again</button>
         </div>
@@ -461,18 +472,18 @@
       document.getElementById('tcptoss-choose-bat').onclick = () => { lastDecision = 'bat'; renderResultCard(); };
       document.getElementById('tcptoss-choose-bowl').onclick = () => { lastDecision = 'bowl'; renderResultCard(); };
     } else {
-      const decLabel = lastDecision === 'bat' ? 'Bat First 🏏' : 'Bowl First ⚾';
+      const decLabel = lastDecision === 'bat' ? 'Bat First' : 'Bowl First';
       const waText = `🪙 *TCP Official Toss Update*\n*${teamAVal}* vs *${teamBVal}*\n\n🏆 *${winnerName}* won the toss (${lastOutcome.toUpperCase()}) and elected to *${lastDecision === 'bat' ? 'Bat First' : 'Bowl First'}*!`;
       const waUrl = 'https://wa.me/?text=' + encodeURIComponent(waText);
 
       resWrap.innerHTML = `
         <div class="tcptoss-result-card">
           <div>
-            <div style="font-size:11.5px;font-weight:800;color:#fde047;letter-spacing:0.06em;">TOSS OFFICIAL</div>
-            <div style="font-size:16px;font-weight:900;color:#34d399;margin-top:2px;">🏆 ${esc(winnerName)} won the toss</div>
-            <div style="font-size:13px;font-weight:800;color:#f8fafc;margin-top:3px;">Elected to ${decLabel}</div>
+            <div style="font-size:11.5px;font-weight:800;color:var(--amber-bright);letter-spacing:0.06em;">TOSS OFFICIAL</div>
+            <div style="font-size:16px;font-weight:900;color:var(--emerald-bright);margin-top:2px;">${esc(winnerName)} won the toss</div>
+            <div style="font-size:13px;font-weight:800;color:var(--text);margin-top:3px;">Elected to ${decLabel}</div>
           </div>
-          ${isAdminVisible ? `<button type="button" class="tcptoss-act-btn tcptoss-bat" id="tcptoss-use-match">▶ Start New Match with This Toss</button>` : ''}
+          ${isAdminVisible ? `<button type="button" class="tcptoss-act-btn tcptoss-bat" id="tcptoss-use-match">Start New Match with This Toss</button>` : ''}
           <div class="tcptoss-grid-2">
             <a href="${waUrl}" target="_blank" rel="noopener" class="tcptoss-act-btn tcptoss-wa">Share on WhatsApp</a>
             <button type="button" class="tcptoss-again" id="tcptoss-again">↻ New Toss</button>
@@ -586,36 +597,36 @@
     }
   });
 
-  // Inject standalone "🪙 Toss" tab into the top navigation bar
+  // Inject standalone "Coin Toss" tile inside the More sheet
   function injectTossNav() {
     mountView();
-    const nav = document.querySelector('.nav-tabs');
-    if (!nav) return;
+    const grid = document.getElementById('more-sheet-grid');
+    if (!grid) return;
 
     if (!document.getElementById('nav-toss')) {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.id = 'nav-toss';
-      btn.className = 'nav-tab';
-      btn.textContent = '🪙 Toss';
+      btn.className = 'more-tile';
+      btn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v10M9.5 9.5a2.5 2.5 0 0 1 5 0c0 2-5 2-5 4a2.5 2.5 0 0 0 5 0"></path></svg><span>Coin Toss</span>';
       btn.onclick = (e) => {
         e.preventDefault();
         e.stopPropagation();
         openTossTab();
       };
-      const anchor = document.getElementById('nav-setup') || nav.lastElementChild;
-      if (anchor && anchor.id === 'nav-setup') nav.insertBefore(btn, anchor);
-      else nav.appendChild(btn);
+      const anchor = document.getElementById('tcppr-nav-btn') || document.getElementById('nav-setup');
+      if (anchor) grid.insertBefore(btn, anchor);
+      else grid.appendChild(btn);
     }
 
     if (isTossOpen) {
-      document.querySelectorAll('.nav-tab').forEach(t => t.classList.toggle('active', t.id === 'nav-toss'));
+      syncTossActive();
     }
   }
 
   document.addEventListener('click', (e) => {
-    const navBtn = e.target.closest('.nav-tab, .brand-btn');
-    if (!navBtn || navBtn.id === 'nav-toss') return;
+    const navBtn = e.target.closest('.nav-tab, .more-tile, .brand-btn');
+    if (!navBtn || navBtn.id === 'nav-toss' || navBtn.id === 'nav-more' || navBtn.id === 'tcp-stats-nav-btn' || navBtn.id === 'tcppr-nav-btn' || navBtn.id === 'tcpr-manage-btn') return;
     if (isTossOpen) closeTossTab();
   }, true);
 

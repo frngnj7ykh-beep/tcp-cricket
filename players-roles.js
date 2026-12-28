@@ -55,42 +55,40 @@
       border-radius: 999px; margin-left: 5px; vertical-align: middle;
       letter-spacing: 0.3px; line-height: 1.3; pointer-events: none;
     }
-    #tcppr-nav-btn {
-      display: inline-flex; align-items: center; gap: 5px;
-      background: transparent; color: #cbd5e1; border: none;
-      border-radius: 10px; padding: 7px 11px; font-weight: 600;
-      font-size: 11.5px; white-space: nowrap; cursor: pointer;
-      flex-shrink: 0; font-family: inherit;
-    }
-    #tcppr-nav-btn:hover, #tcppr-nav-btn:active { background: rgba(56, 189, 248, 0.15); color: #38bdf8; }
+    body.theme-light .tcppr-badge[data-role="BAT"]  { background: #e0f2fe !important; color: #0369a1 !important; border-color: rgba(2,132,199,0.35) !important; }
+    body.theme-light .tcppr-badge[data-role="BOWL"] { background: #f3e8ff !important; color: #7e22ce !important; border-color: rgba(126,34,206,0.32) !important; }
+    body.theme-light .tcppr-badge[data-role="AR"]   { background: #d1fae5 !important; color: #047857 !important; border-color: rgba(5,150,105,0.35) !important; }
+    body.theme-light .tcppr-badge[data-role="WK"]   { background: #fef3c7 !important; color: #92400e !important; border-color: rgba(217,119,6,0.35) !important; }
     #tcppr-modal {
-      position: fixed; inset: 0; z-index: 10012; background: rgba(2, 6, 23, 0.88);
+      position: fixed; inset: 0; z-index: 10012; background: rgba(2, 6, 23, 0.72);
+      backdrop-filter: blur(4px);
       display: none; align-items: center; justify-content: center;
       padding: 14px; font-family: system-ui, -apple-system, sans-serif;
     }
     #tcppr-modal.open { display: flex; }
     .tcppr-box {
       width: 100%; max-width: 440px; max-height: 86dvh; max-height: 86vh;
-      display: flex; flex-direction: column; background: #111827;
-      border: 1px solid #334155; border-radius: 16px; color: #f8fafc; overflow: hidden;
+      display: flex; flex-direction: column; background: var(--card);
+      border: 1px solid var(--border-light); border-radius: 18px; color: var(--text);
+      overflow: hidden; box-shadow: var(--shadow-lg);
     }
-    .tcppr-head { display: flex; justify-content: space-between; align-items: center; padding: 14px 16px; border-bottom: 1px solid #1f2937; }
-    .tcppr-close { background: #1f2937; color: #f8fafc; border: none; border-radius: 8px; width: 32px; height: 32px; font-size: 16px; cursor: pointer; }
-    .tcppr-add-bar { display: flex; gap: 6px; padding: 10px 14px; background: #0f172a; border-bottom: 1px solid #1e293b; }
-    .tcppr-input { flex: 1; background: #111827; border: 1px solid #334155; border-radius: 8px; padding: 7px 10px; color: #f8fafc; font-size: 16px; }
-    .tcppr-select { background: #111827; border: 1px solid #334155; border-radius: 8px; padding: 7px 6px; color: #f8fafc; font-size: 14px; font-weight: 700; }
-    .tcppr-save-btn { background: #10b981; color: #022c22; border: none; border-radius: 8px; padding: 7px 11px; font-size: 12px; font-weight: 800; cursor: pointer; }
+    .tcppr-head { display: flex; justify-content: space-between; align-items: center; padding: 14px 16px; border-bottom: 1px solid var(--border); }
+    .tcppr-close { background: var(--subtle); color: var(--text); border: 1px solid var(--border); border-radius: 9px; width: 32px; height: 32px; font-size: 15px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+    .tcppr-add-bar { display: flex; gap: 6px; padding: 10px 14px; background: var(--card-2); border-bottom: 1px solid var(--border); }
+    .tcppr-input { flex: 1; background: var(--input); border: 1px solid var(--border-light); border-radius: 9px; padding: 7px 10px; color: var(--text); font-size: 16px; }
+    .tcppr-select { background: var(--input); border: 1px solid var(--border-light); border-radius: 9px; padding: 7px 6px; color: var(--text); font-size: 14px; font-weight: 700; }
+    .tcppr-save-btn { background: var(--emerald-dark); color: #ffffff; border: none; border-radius: 9px; padding: 7px 12px; font-size: 12px; font-weight: 800; cursor: pointer; }
     .tcppr-list { flex: 1; overflow-y: auto; padding: 10px 14px calc(18px + env(safe-area-inset-bottom, 0px)); }
     .tcppr-row {
       display: flex; align-items: center; justify-content: space-between; gap: 8px;
-      padding: 9px 10px; background: #0f172a; border: 1px solid #1e293b;
-      border-radius: 10px; margin-bottom: 8px;
+      padding: 9px 10px; background: var(--card-2); border: 1px solid var(--border);
+      border-radius: 11px; margin-bottom: 8px;
     }
-    .tcppr-name { font-size: 13px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .tcppr-name { font-size: 13px; font-weight: 700; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .tcppr-pills { display: flex; gap: 4px; flex-shrink: 0; }
     .tcppr-pill {
-      background: #1e293b; color: #94a3b8; border: 1px solid #334155;
-      border-radius: 6px; padding: 4px 7px; font-size: 11px; font-weight: 800; cursor: pointer;
+      background: var(--subtle); color: var(--muted); border: 1px solid var(--border-light);
+      border-radius: 7px; padding: 4px 7px; font-size: 11px; font-weight: 800; cursor: pointer;
     }
     .tcppr-pill:disabled { opacity: 0.6; cursor: default; }
   `;
@@ -171,18 +169,18 @@
     <div class="tcppr-box">
       <div class="tcppr-head">
         <div>
-          <div style="font-size:16px;font-weight:800;">🏷️ Player Roles</div>
-          <div style="font-size:11px;color:#94a3b8;">🏏 BAT • ⚾ BOWL • ⚡ AR • 🧤 WK</div>
+          <div style="font-size:16px;font-weight:800;color:var(--text);">Player Roles</div>
+          <div style="font-size:11px;color:var(--muted);">BAT • BOWL • AR • WK</div>
         </div>
         <button type="button" class="tcppr-close" id="tcppr-close">✕</button>
       </div>
       <div class="tcppr-add-bar" id="tcppr-add-bar">
         <input class="tcppr-input" id="tcppr-new-name" placeholder="Player name..." />
         <select class="tcppr-select" id="tcppr-new-role">
-          <option value="BAT">🏏 BAT</option>
-          <option value="BOWL">⚾ BOWL</option>
-          <option value="AR">⚡ AR</option>
-          <option value="WK">🧤 WK</option>
+          <option value="BAT">BAT</option>
+          <option value="BOWL">BOWL</option>
+          <option value="AR">AR</option>
+          <option value="WK">WK</option>
         </select>
         <button type="button" class="tcppr-save-btn" id="tcppr-add-save">Set</button>
       </div>
@@ -199,7 +197,7 @@
 
     const players = collectAllPlayerNames();
     if (!players.length) {
-      listEl.innerHTML = `<div style="text-align:center;color:#94a3b8;padding:24px;font-size:13px;">No players found yet. Add players to a team or type a name above.</div>`;
+      listEl.innerHTML = `<div style="text-align:center;color:var(--muted);padding:24px;font-size:13px;">No players found yet. Add players to a team or type a name above.</div>`;
       return;
     }
 
@@ -228,23 +226,26 @@
     }
   }
 
-  // --- 5. Mount Nav Button & Scoped Player Badges ---
+  // --- 5. Mount Tags tile inside More sheet & Scoped Player Badges ---
   function mountNavButton() {
     if (document.getElementById('tcppr-nav-btn')) return;
-    const nav = document.querySelector('.nav-tabs');
-    if (!nav) return;
-    const anchor = document.getElementById('nav-teams') || document.getElementById('nav-history') || nav.lastElementChild;
-    if (!anchor) return;
+    const grid = document.getElementById('more-sheet-grid');
+    if (!grid) return;
+    const anchor = document.getElementById('nav-setup');
 
     const btn = document.createElement('button');
     btn.id = 'tcppr-nav-btn';
     btn.type = 'button';
-    btn.textContent = '🏷️ Player Tags';
+    btn.className = 'more-tile';
+    btn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"></path><line x1="7" y1="7" x2="7.01" y2="7"></line></svg><span>Tags</span>';
     btn.onclick = () => {
+      const sheet = document.getElementById('more-sheet-backdrop');
+      if (sheet) sheet.classList.remove('open');
       modal.classList.add('open');
       renderModalList();
     };
-    anchor.insertAdjacentElement('afterend', btn);
+    if (anchor) grid.insertBefore(btn, anchor);
+    else grid.appendChild(btn);
   }
 
   function applyBadgesToDOM() {

@@ -25,9 +25,9 @@
   style.textContent = `
     .tcpr-hidden { display: none !important; }
     #tcpr-banner {
-      background: linear-gradient(90deg, rgba(234,179,8,0.16), rgba(16,185,129,0.12));
-      border-bottom: 1px solid rgba(234,179,8,0.35);
-      color: #fde047;
+      background: var(--amber-bg);
+      border-bottom: 1px solid var(--amber-border);
+      color: var(--amber-bright);
       padding: 8px 14px;
       font-size: 12px;
       font-weight: 700;
@@ -40,38 +40,30 @@
     #tcpr-banner.show { display: flex; }
     .tcpr-btn {
       background: #eab308;
-      color: #020617;
+      color: #1c1917;
       border: none;
-      border-radius: 8px;
-      padding: 5px 10px;
+      border-radius: 9px;
+      padding: 6px 11px;
       font-size: 12px;
       font-weight: 800;
       cursor: pointer;
       white-space: nowrap;
     }
-    .tcpr-btn-dark { background: #1e293b; color: #f8fafc; border: 1px solid #334155; }
-    .tcpr-btn-red { background: #7f1d1d; color: #fecaca; border: 1px solid #ef4444; }
-    #tcpr-manage-btn {
-      display: none;
-      align-items: center;
-      gap: 5px;
-      background: rgba(234, 179, 8, 0.14);
-      color: #fde047;
-      border: 1px solid rgba(234, 179, 8, 0.45);
-      border-radius: 10px;
-      padding: 6px 10px;
-      font-size: 12px;
-      font-weight: 700;
-      cursor: pointer;
-      white-space: nowrap;
-      flex-shrink: 0;
+    .tcpr-btn-dark { background: var(--subtle); color: var(--text); border: 1px solid var(--border-light); }
+    .tcpr-btn-red { background: var(--rose-bg); color: var(--rose-bright); border: 1px solid var(--rose-border); }
+    #tcpr-manage-btn { display: none; }
+    #tcpr-manage-btn.show {
+      display: flex;
+      color: var(--amber-bright);
+      border-color: var(--amber-border);
+      background: var(--amber-bg);
     }
-    #tcpr-manage-btn.show { display: inline-flex; }
     #tcpr-modal {
       position: fixed;
       inset: 0;
       z-index: 10010;
-      background: rgba(2, 6, 23, 0.86);
+      background: rgba(2, 6, 23, 0.72);
+      backdrop-filter: blur(4px);
       display: none;
       align-items: center;
       justify-content: center;
@@ -85,11 +77,12 @@
       max-height: 85dvh;
       max-height: 85vh;
       overflow-y: auto;
-      background: #111827;
-      border: 1px solid #334155;
-      border-radius: 16px;
-      padding: 16px calc(16px) calc(16px + env(safe-area-inset-bottom, 0px));
-      color: #f8fafc;
+      background: var(--card);
+      border: 1px solid var(--border-light);
+      border-radius: 18px;
+      padding: 16px 16px calc(16px + env(safe-area-inset-bottom, 0px));
+      color: var(--text);
+      box-shadow: var(--shadow-lg);
     }
     .tcpr-row {
       display: flex;
@@ -97,12 +90,12 @@
       justify-content: space-between;
       gap: 8px;
       padding: 10px;
-      background: #0f172a;
-      border: 1px solid #1e293b;
-      border-radius: 10px;
+      background: var(--card-2);
+      border: 1px solid var(--border);
+      border-radius: 11px;
       margin-bottom: 8px;
     }
-    .tcpr-email { font-size: 13px; font-weight: 700; word-break: break-all; }
+    .tcpr-email { font-size: 13px; font-weight: 700; color: var(--text); word-break: break-all; }
     .tcpr-tag {
       font-size: 10px;
       font-weight: 800;
@@ -111,19 +104,19 @@
       display: inline-block;
       margin-top: 3px;
     }
-    .tcpr-tag-super { background: rgba(234,179,8,0.2); color: #fde047; }
-    .tcpr-tag-scorer { background: rgba(16,185,129,0.2); color: #34d399; }
+    .tcpr-tag-super { background: var(--amber-bg); color: var(--amber-bright); border: 1px solid var(--amber-border); }
+    .tcpr-tag-scorer { background: var(--emerald-bg); color: var(--emerald-bright); border: 1px solid var(--emerald-border); }
     .tcpr-input-row { display: flex; gap: 8px; margin: 12px 0; }
     .tcpr-input {
       flex: 1;
-      background: #0f172a;
-      border: 1px solid #334155;
-      border-radius: 8px;
+      background: var(--input);
+      border: 1px solid var(--border-light);
+      border-radius: 9px;
       padding: 8px 10px;
-      color: #f8fafc;
+      color: var(--text);
       font-size: 16px;
     }
-    .tcpr-note { font-size: 11px; color: #94a3b8; line-height: 1.45; margin-top: 8px; }
+    .tcpr-note { font-size: 11px; color: var(--muted); line-height: 1.45; margin-top: 8px; }
   `;
   document.head.appendChild(style);
 
@@ -169,8 +162,8 @@
     <div class="tcpr-box">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
         <div>
-          <div style="font-size:17px;font-weight:800;">👑 TCP Role Manager</div>
-          <div style="font-size:11px;color:#94a3b8;">Promote or demote Super Admins</div>
+          <div style="font-size:17px;font-weight:800;color:var(--text);">TCP Role Manager</div>
+          <div style="font-size:11px;color:var(--muted);">Promote or demote Super Admins</div>
         </div>
         <button type="button" class="tcpr-btn tcpr-btn-dark" id="tcpr-close">✕</button>
       </div>
@@ -180,8 +173,8 @@
       </div>
       <div id="tcpr-list"></div>
       <div class="tcpr-note">
-        <b>👑 Super Admin:</b> Full access (Edit/Reopen completed matches, Delete history, Manage Saved Teams &amp; Admins).<br>
-        <b>🏏 Admin (Scorer):</b> Can start &amp; score live matches, add late players, end innings/match, and fix live typos. Cannot delete history, reopen finished matches, or alter master teams.
+        <b>Super Admin:</b> Full access (Edit/Reopen completed matches, Delete history, Manage Saved Teams &amp; Admins).<br>
+        <b>Admin (Scorer):</b> Can start &amp; score live matches, add late players, end innings/match, and fix live typos. Cannot delete history, reopen finished matches, or alter master teams.
       </div>
     </div>
   `;
@@ -229,7 +222,7 @@
     const listEl = document.getElementById('tcpr-list');
     const emails = Array.from(new Set([...superAdmins, ...allKnownAdmins])).filter(Boolean);
     if (!emails.length) {
-      listEl.innerHTML = `<div style="color:#94a3b8;font-size:13px;padding:12px 0;">No admins found yet.</div>`;
+      listEl.innerHTML = `<div style="color:var(--muted);font-size:13px;padding:12px 0;">No admins found yet.</div>`;
       return;
     }
     listEl.innerHTML = emails.map(email => {
@@ -241,13 +234,13 @@
           <div>
             <div class="tcpr-email">${safe} ${isMe ? '(You)' : ''}</div>
             <span class="tcpr-tag ${isSup ? 'tcpr-tag-super' : 'tcpr-tag-scorer'}">
-              ${isSup ? '👑 Super Admin' : '🏏 Admin (Scorer)'}
+              ${isSup ? 'Super Admin' : 'Admin (Scorer)'}
             </span>
           </div>
           ${isSup
             ? (superAdmins.length > 1 && !isMe
                 ? `<button type="button" class="tcpr-btn tcpr-btn-red" data-demote="${safe}">Make Scorer</button>`
-                : `<span style="font-size:11px;color:#64748b;">Primary</span>`)
+                : `<span style="font-size:11px;color:var(--muted);">Primary</span>`)
             : `<button type="button" class="tcpr-btn" data-promote="${safe}">Make Super</button>`
           }
         </div>
@@ -275,27 +268,32 @@
     // Update inner #auth-header-text span ONLY (never wipe #auth-header-btn children)
     const authText = document.getElementById('auth-header-text');
     if (authText && loggedInAsAdmin && rolesLoaded && superAdmins.length > 0) {
-      const targetText = isSuperAdmin() ? '👑 Super Admin' : '🏏 Scorer';
+      const targetText = isSuperAdmin() ? 'Super Admin' : 'Scorer';
       if (authText.textContent !== targetText) {
         authText.textContent = targetText;
       }
     }
 
-    // Mount "👑 Access" button in top nav for Super Admins
+    // Mount "Access" tile inside More sheet for Super Admins
     let manageBtn = document.getElementById('tcpr-manage-btn');
     if (!manageBtn) {
-      const anchor = document.getElementById('nav-admins') || document.getElementById('nav-teams');
-      if (anchor && anchor.parentElement) {
+      const grid = document.getElementById('more-sheet-grid');
+      const anchor = document.getElementById('nav-admins');
+      if (grid) {
         manageBtn = document.createElement('button');
         manageBtn.id = 'tcpr-manage-btn';
         manageBtn.type = 'button';
-        manageBtn.textContent = '👑 Access';
+        manageBtn.className = 'more-tile';
+        manageBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 18h20"></path><path d="M4 18L2 7l5.5 4L12 4l4.5 7L22 7l-2 11H4z"></path></svg><span>Access</span>';
         manageBtn.onclick = async () => {
+          const sheet = document.getElementById('more-sheet-backdrop');
+          if (sheet) sheet.classList.remove('open');
           modal.classList.add('open');
           await loadKnownAdmins();
           renderModalList();
         };
-        anchor.insertAdjacentElement('afterend', manageBtn);
+        if (anchor) anchor.insertAdjacentElement('afterend', manageBtn);
+        else grid.appendChild(manageBtn);
       }
     }
     if (manageBtn) {

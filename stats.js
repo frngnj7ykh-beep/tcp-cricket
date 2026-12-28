@@ -9,33 +9,12 @@
   // --- 1. Inject Styles ---
   const style = document.createElement('style');
   style.textContent = `
-    #tcp-stats-nav-btn {
-      display: inline-flex;
-      align-items: center;
-      gap: 5px;
-      background: transparent;
-      color: #cbd5e1;
-      border: none;
-      border-radius: 10px;
-      padding: 7px 12px;
-      font-weight: 600;
-      font-size: 13px;
-      white-space: nowrap;
-      cursor: pointer;
-      flex-shrink: 0;
-      font-family: inherit;
-    }
-    #tcp-stats-nav-btn:hover, #tcp-stats-nav-btn:active {
-      background: rgba(16, 185, 129, 0.15);
-      color: #10b981;
-    }
-
     #tcp-stats-overlay {
       position: fixed;
       inset: 0;
       z-index: 9999;
-      background: #0b1120;
-      color: #f8fafc;
+      background: var(--bg);
+      color: var(--text);
       display: none;
       flex-direction: column;
       font-family: system-ui, -apple-system, sans-serif;
@@ -46,46 +25,51 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 14px 16px;
-      background: #111827;
-      border-bottom: 1px solid #1f2937;
+      padding: calc(12px + env(safe-area-inset-top, 0px)) 16px 12px;
+      background: var(--header-bg);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border-bottom: 1px solid var(--border);
     }
-    .tcps-title { font-size: 17px; font-weight: 800; display: flex; align-items: center; gap: 8px; }
+    .tcps-title { font-size: 16.5px; font-weight: 800; display: flex; align-items: center; gap: 8px; color: var(--text); }
     .tcps-actions { display: flex; gap: 8px; align-items: center; }
     .tcps-btn {
-      background: #1f2937;
-      color: #e2e8f0;
-      border: 1px solid #334155;
-      border-radius: 8px;
+      background: var(--subtle);
+      color: var(--text-sec);
+      border: 1px solid var(--border-light);
+      border-radius: 10px;
       padding: 6px 11px;
       font-size: 12px;
-      font-weight: 600;
+      font-weight: 700;
       cursor: pointer;
     }
-    .tcps-btn-green { background: #059669; border-color: #10b981; color: #fff; }
+    .tcps-btn-green { background: var(--emerald-dark); border-color: var(--emerald); color: #ffffff; }
     .tcps-close {
-      background: #1f2937;
-      color: #f8fafc;
-      border: none;
-      border-radius: 8px;
+      background: var(--subtle);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 10px;
       width: 34px;
       height: 34px;
-      font-size: 18px;
+      font-size: 16px;
       cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
     }
 
     .tcps-toolbar {
       display: flex;
-      gap: 8px;
+      gap: 7px;
       padding: 10px 16px;
-      background: #0f172a;
-      border-bottom: 1px solid #1e293b;
+      background: var(--card);
+      border-bottom: 1px solid var(--border);
       overflow-x: auto;
     }
     .tcps-tab {
-      background: #1e293b;
-      color: #94a3b8;
-      border: 1px solid #334155;
+      background: var(--subtle);
+      color: var(--muted);
+      border: 1px solid var(--border-light);
       border-radius: 999px;
       padding: 6px 13px;
       font-size: 12px;
@@ -94,34 +78,35 @@
       cursor: pointer;
     }
     .tcps-tab.active {
-      background: #10b981;
-      color: #022c22;
-      border-color: #10b981;
+      background: var(--emerald-dark);
+      color: #ffffff;
+      border-color: var(--emerald);
     }
 
     .tcps-filter-row {
       display: flex;
       justify-content: space-between;
       align-items: center;
-      padding: 8px 16px;
-      background: #0b1120;
+      padding: 9px 16px;
+      background: var(--bg);
       font-size: 12px;
-      color: #94a3b8;
+      color: var(--muted);
       gap: 8px;
     }
     .tcps-select {
-      background: #1e293b;
-      color: #f8fafc;
-      border: 1px solid #334155;
-      border-radius: 8px;
-      padding: 5px 10px;
+      background: var(--card);
+      color: var(--text);
+      border: 1px solid var(--border-light);
+      border-radius: 9px;
+      padding: 6px 10px;
       font-size: 12px;
+      font-weight: 700;
     }
 
     .tcps-body {
       flex: 1;
       overflow-y: auto;
-      padding: 12px 16px 80px;
+      padding: 12px 16px calc(84px + env(safe-area-inset-bottom, 0px));
     }
 
     .tcps-caps {
@@ -131,49 +116,56 @@
       margin-bottom: 14px;
     }
     .tcps-cap-card {
-      background: #111827;
-      border: 1px solid #1f2937;
-      border-radius: 12px;
-      padding: 10px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 11px 9px;
       text-align: center;
       cursor: pointer;
+      box-shadow: var(--shadow-sm);
     }
-    .tcps-cap-card.orange { border-color: #f97316; background: linear-gradient(180deg, rgba(249,115,22,0.14), #111827); }
-    .tcps-cap-card.purple { border-color: #a855f7; background: linear-gradient(180deg, rgba(168,85,247,0.14), #111827); }
-    .tcps-cap-card.gold   { border-color: #eab308; background: linear-gradient(180deg, rgba(234,179,8,0.14), #111827); }
-    .tcps-cap-label { font-size: 10px; text-transform: uppercase; letter-spacing: 0.5px; color: #cbd5e1; font-weight: 700; }
-    .tcps-cap-name { font-size: 13px; font-weight: 800; margin: 4px 0 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .tcps-cap-val { font-size: 15px; font-weight: 900; color: #10b981; }
+    .tcps-cap-card.orange { border-color: rgba(249,115,22,0.5); background: linear-gradient(180deg, rgba(249,115,22,0.14), var(--card)); }
+    .tcps-cap-card.purple { border-color: rgba(168,85,247,0.5); background: linear-gradient(180deg, rgba(168,85,247,0.14), var(--card)); }
+    .tcps-cap-card.gold   { border-color: rgba(234,179,8,0.5);  background: linear-gradient(180deg, rgba(234,179,8,0.14), var(--card)); }
+    .tcps-cap-label { font-size: 10px; text-transform: uppercase; letter-spacing: 0.45px; color: var(--text-sec); font-weight: 800; }
+    .tcps-cap-name { font-size: 13px; font-weight: 800; color: var(--text); margin: 4px 0 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .tcps-cap-val { font-size: 14.5px; font-weight: 900; color: var(--emerald-bright); font-variant-numeric: tabular-nums; }
 
     .tcps-table-wrap {
-      background: #111827;
-      border: 1px solid #1f2937;
-      border-radius: 12px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
       overflow-x: auto;
+      box-shadow: var(--shadow-sm);
     }
     .tcps-table {
       width: 100%;
       border-collapse: collapse;
       font-size: 12px;
+      font-variant-numeric: tabular-nums;
     }
     .tcps-table th {
       text-align: right;
       padding: 10px 8px;
-      color: #94a3b8;
+      color: var(--muted);
       font-weight: 700;
-      border-bottom: 1px solid #1f2937;
+      border-bottom: 1px solid var(--border);
       white-space: nowrap;
+      text-transform: uppercase;
+      font-size: 10.5px;
+      letter-spacing: 0.04em;
     }
     .tcps-table th:first-child, .tcps-table td:first-child { text-align: left; padding-left: 12px; }
     .tcps-table td {
       text-align: right;
       padding: 10px 8px;
-      border-bottom: 1px solid #1e293b;
+      color: var(--text);
+      border-bottom: 1px solid var(--border);
       white-space: nowrap;
     }
     .tcps-table tr:last-child td { border-bottom: none; }
     .tcps-player-link {
-      color: #38bdf8;
+      color: var(--sky);
       font-weight: 700;
       cursor: pointer;
       text-decoration: none;
@@ -181,37 +173,40 @@
     .tcps-rank {
       display: inline-block;
       width: 20px;
-      color: #64748b;
+      color: var(--muted);
       font-weight: 700;
     }
 
     .tcps-award-card {
-      background: #111827;
-      border: 1px solid #1f2937;
-      border-radius: 12px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
       padding: 12px;
       margin-bottom: 10px;
+      box-shadow: var(--shadow-sm);
     }
     .tcps-award-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-    .tcps-award-match { font-size: 13px; font-weight: 700; color: #f8fafc; }
-    .tcps-award-date { font-size: 11px; color: #94a3b8; }
+    .tcps-award-match { font-size: 13px; font-weight: 700; color: var(--text); }
+    .tcps-award-date { font-size: 11px; color: var(--muted); }
     .tcps-award-winner {
       margin-top: 8px;
       display: flex;
       justify-content: space-between;
       align-items: center;
-      background: rgba(234, 179, 8, 0.12);
-      border: 1px solid rgba(234, 179, 8, 0.35);
-      border-radius: 8px;
-      padding: 8px 10px;
+      background: var(--amber-bg);
+      border: 1px solid var(--amber-border);
+      border-radius: 10px;
+      padding: 9px 11px;
       cursor: pointer;
+      color: var(--text);
     }
 
     .tcps-profile-modal {
       position: fixed;
       inset: 0;
       z-index: 10005;
-      background: rgba(2, 6, 23, 0.85);
+      background: rgba(2, 6, 23, 0.72);
+      backdrop-filter: blur(4px);
       display: none;
       align-items: center;
       justify-content: center;
@@ -221,12 +216,15 @@
     .tcps-profile-box {
       width: 100%;
       max-width: 420px;
+      max-height: 85dvh;
       max-height: 85vh;
       overflow-y: auto;
-      background: #111827;
-      border: 1px solid #334155;
-      border-radius: 16px;
+      background: var(--card);
+      border: 1px solid var(--border-light);
+      border-radius: 18px;
       padding: 16px;
+      color: var(--text);
+      box-shadow: var(--shadow-lg);
     }
     .tcps-stat-grid {
       display: grid;
@@ -235,18 +233,18 @@
       margin: 12px 0;
     }
     .tcps-stat-tile {
-      background: #0f172a;
-      border: 1px solid #1e293b;
-      border-radius: 10px;
-      padding: 8px;
+      background: var(--card-2);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 9px 8px;
       text-align: center;
     }
-    .tcps-stat-tile b { display: block; font-size: 15px; color: #f8fafc; }
-    .tcps-stat-tile span { font-size: 10px; color: #94a3b8; text-transform: uppercase; }
+    .tcps-stat-tile b { display: block; font-size: 15px; color: var(--text); font-variant-numeric: tabular-nums; }
+    .tcps-stat-tile span { font-size: 10px; color: var(--muted); text-transform: uppercase; font-weight: 700; }
     .tcps-empty {
       text-align: center;
       padding: 40px 16px;
-      color: #94a3b8;
+      color: var(--muted);
       font-size: 14px;
     }
   `;
@@ -533,18 +531,21 @@
   overlay.id = 'tcp-stats-overlay';
   overlay.innerHTML = `
     <div class="tcps-header">
-      <div class="tcps-title">🏆 TCP Stats & Awards</div>
+      <div class="tcps-title">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="var(--emerald-bright)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"></path><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"></path><path d="M4 22h16"></path><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"></path><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"></path><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"></path></svg>
+        <span>Stats &amp; Awards</span>
+      </div>
       <div class="tcps-actions">
         <button type="button" class="tcps-btn tcps-btn-green" id="tcps-share-wa">Share WA</button>
-        <button type="button" class="tcps-btn" id="tcps-refresh">↻</button>
-        <button type="button" class="tcps-close" id="tcps-close">✕</button>
+        <button type="button" class="tcps-btn" id="tcps-refresh" aria-label="Refresh">↻</button>
+        <button type="button" class="tcps-close" id="tcps-close" aria-label="Close">✕</button>
       </div>
     </div>
     <div class="tcps-toolbar">
-      <button type="button" class="tcps-tab active" data-tab="batting">🧡 Orange Cap</button>
-      <button type="button" class="tcps-tab" data-tab="bowling">💜 Purple Cap</button>
-      <button type="button" class="tcps-tab" data-tab="mvp">🏆 MVP Awards</button>
-      <button type="button" class="tcps-tab" data-tab="fielding">💥 Sixes & Field</button>
+      <button type="button" class="tcps-tab active" data-tab="batting">Orange Cap</button>
+      <button type="button" class="tcps-tab" data-tab="bowling">Purple Cap</button>
+      <button type="button" class="tcps-tab" data-tab="mvp">MVP Awards</button>
+      <button type="button" class="tcps-tab" data-tab="fielding">Sixes &amp; Field</button>
     </div>
     <div class="tcps-filter-row">
       <span id="tcps-match-count">Loading matches...</span>
@@ -571,16 +572,17 @@
     render();
   }
 
-  // --- 6. Mount "🏆 Stats" inside the Top Navigation Bar ---
+  // --- 6. Mount "Stats" as the 3rd tab in the 5-tab bottom navigation dock ---
   function mountNavButton() {
     if (document.getElementById('tcp-stats-nav-btn')) return;
-    const anchor = document.getElementById('nav-history') || document.getElementById('nav-scorecard');
+    const anchor = document.getElementById('nav-scorecard') || document.getElementById('nav-history');
     if (!anchor || !anchor.parentElement) return;
 
     const btn = document.createElement('button');
     btn.id = 'tcp-stats-nav-btn';
     btn.type = 'button';
-    btn.textContent = '🏆 Stats';
+    btn.className = 'nav-tab';
+    btn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"></path><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"></path><path d="M4 22h16"></path><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"></path><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"></path><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"></path></svg><span>Stats</span>';
     btn.onclick = openStats;
     anchor.insertAdjacentElement('afterend', btn);
   }
@@ -603,12 +605,12 @@
     box.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;">
         <div>
-          <div style="font-size:18px;font-weight:800;">${esc(p.name)}</div>
-          <div style="font-size:12px;color:#94a3b8;">TCP Career Profile • ${p.matchCount} Matches</div>
+          <div style="font-size:18px;font-weight:800;color:var(--text);">${esc(p.name)}</div>
+          <div style="font-size:12px;color:var(--muted);">TCP Career Profile • ${p.matchCount} Matches</div>
         </div>
         <button type="button" class="tcps-close" id="tcps-prof-close">✕</button>
       </div>
-      <div style="margin-top:12px;font-size:11px;font-weight:700;color:#f97316;text-transform:uppercase;">Batting</div>
+      <div style="margin-top:12px;font-size:11px;font-weight:800;color:#ea580c;text-transform:uppercase;">Batting</div>
       <div class="tcps-stat-grid">
         <div class="tcps-stat-tile"><b>${p.runs}</b><span>Runs</span></div>
         <div class="tcps-stat-tile"><b>${p.hs}${p.hsNotOut ? '*' : ''}</b><span>High Score</span></div>
@@ -617,14 +619,14 @@
         <div class="tcps-stat-tile"><b>${p.fours} / ${p.sixes}</b><span>4s / 6s</span></div>
         <div class="tcps-stat-tile"><b>${p.thirties} / ${p.fifties}</b><span>30s / 50s</span></div>
       </div>
-      <div style="margin-top:8px;font-size:11px;font-weight:700;color:#a855f7;text-transform:uppercase;">Bowling &amp; Awards</div>
+      <div style="margin-top:8px;font-size:11px;font-weight:800;color:#9333ea;text-transform:uppercase;">Bowling &amp; Awards</div>
       <div class="tcps-stat-grid">
         <div class="tcps-stat-tile"><b>${p.wickets}</b><span>Wickets</span></div>
         <div class="tcps-stat-tile"><b>${esc(p.bestFig)}</b><span>Best Fig</span></div>
         <div class="tcps-stat-tile"><b>${esc(p.econ)}</b><span>Economy</span></div>
         <div class="tcps-stat-tile"><b>${ballsToOvers(p.bowlBalls)}</b><span>Overs</span></div>
         <div class="tcps-stat-tile"><b>${p.catches}</b><span>Catches/RO</span></div>
-        <div class="tcps-stat-tile"><b style="color:#eab308;">${p.mvps}</b><span>MVP Awards</span></div>
+        <div class="tcps-stat-tile"><b style="color:var(--amber-bright);">${p.mvps}</b><span>MVP Awards</span></div>
       </div>
     `;
     profileModal.classList.add('open');
@@ -660,17 +662,17 @@
     let html = `
       <div class="tcps-caps">
         <div class="tcps-cap-card orange" data-player="${orange ? esc(orange.name) : ''}">
-          <div class="tcps-cap-label">🧡 Orange Cap</div>
+          <div class="tcps-cap-label" style="color:#ea580c;">Orange Cap</div>
           <div class="tcps-cap-name">${orange ? esc(orange.name) : '-'}</div>
           <div class="tcps-cap-val">${orange ? orange.runs + ' runs' : '-'}</div>
         </div>
         <div class="tcps-cap-card purple" data-player="${purple ? esc(purple.name) : ''}">
-          <div class="tcps-cap-label">💜 Purple Cap</div>
+          <div class="tcps-cap-label" style="color:#9333ea;">Purple Cap</div>
           <div class="tcps-cap-name">${purple ? esc(purple.name) : '-'}</div>
           <div class="tcps-cap-val">${purple ? purple.wickets + ' wkts' : '-'}</div>
         </div>
         <div class="tcps-cap-card gold" data-player="${mvpTop ? esc(mvpTop.name) : ''}">
-          <div class="tcps-cap-label">🏆 Top MVP</div>
+          <div class="tcps-cap-label" style="color:var(--amber-bright);">Top MVP</div>
           <div class="tcps-cap-name">${mvpTop ? esc(mvpTop.name) : '-'}</div>
           <div class="tcps-cap-val">${mvpTop ? mvpTop.mvps + (mvpTop.mvps === 1 ? ' award' : ' awards') : '-'}</div>
         </div>
@@ -744,15 +746,15 @@
             <div class="tcps-award-match">${esc(a.title)}</div>
             <div class="tcps-award-date">${a.date ? esc(String(a.date).slice(0, 10)) : ''}</div>
           </div>
-          ${a.result ? `<div style="font-size:11px;color:#10b981;margin-top:2px;">${esc(a.result)}</div>` : ''}
+          ${a.result ? `<div style="font-size:11px;color:var(--emerald-bright);margin-top:2px;font-weight:700;">${esc(a.result)}</div>` : ''}
           <div class="tcps-award-winner" data-player="${esc(a.mvpName)}">
             <div>
-              <div style="font-size:11px;color:#fde047;font-weight:700;">🏆 PLAYER OF THE MATCH</div>
-              <div style="font-size:14px;font-weight:800;">${esc(a.mvpName)}</div>
+              <div style="font-size:10.5px;color:var(--amber-bright);font-weight:800;letter-spacing:0.04em;">PLAYER OF THE MATCH</div>
+              <div style="font-size:14px;font-weight:800;color:var(--text);">${esc(a.mvpName)}</div>
             </div>
             <div style="text-align:right;">
-              <div style="font-size:13px;font-weight:800;color:#fde047;">${a.mvpPts} pts</div>
-              <div style="font-size:11px;color:#cbd5e1;">${esc(a.summary)}</div>
+              <div style="font-size:13px;font-weight:800;color:var(--amber-bright);">${a.mvpPts} pts</div>
+              <div style="font-size:11px;color:var(--text-sec);">${esc(a.summary)}</div>
             </div>
           </div>
         </div>

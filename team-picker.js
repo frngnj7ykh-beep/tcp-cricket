@@ -46,65 +46,65 @@
   const style = document.createElement('style');
   style.textContent = `
     #tcppick-view {
-      max-width: 820px; margin: 0 auto; padding: 12px 10px 90px;
+      max-width: 820px; margin: 0 auto; padding: 12px 10px calc(104px + env(safe-area-inset-bottom, 0px));
       display: none; font-family: system-ui, -apple-system, sans-serif;
     }
     #tcppick-view.open { display: block; }
     .tcppick-card {
-      background: #0f172a; border: 1px solid #334155; border-radius: 18px;
-      color: #f8fafc; overflow: hidden; box-shadow: 0 14px 36px rgba(0,0,0,0.45);
+      background: var(--card); border: 1px solid var(--border); border-radius: 18px;
+      color: var(--text); overflow: hidden; box-shadow: var(--shadow-md);
     }
     .tcppick-head {
       display: flex; justify-content: space-between; align-items: center; gap: 8px;
-      padding: 13px 15px; border-bottom: 1px solid #1e293b; background: #111827;
+      padding: 13px 15px; border-bottom: 1px solid var(--border); background: var(--card-2);
     }
-    .tcppick-title { font-weight: 900; font-size: 15px; color: #34d399; }
+    .tcppick-title { font-weight: 800; font-size: 15px; color: var(--emerald-bright); display: inline-flex; align-items: center; gap: 7px; }
     .tcppick-body { padding: 12px 14px 18px; display: flex; flex-direction: column; gap: 12px; }
     .tcppick-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
     .tcppick-inp {
-      width: 100%; background: #0b1120; border: 1px solid #334155;
-      border-radius: 10px; padding: 8px 10px; color: #f8fafc; font-size: 13px; font-weight: 700;
+      width: 100%; background: var(--input); border: 1px solid var(--border-light);
+      border-radius: 10px; padding: 8px 10px; color: var(--text); font-size: 14px; font-weight: 700;
     }
-    .tcppick-inp:focus { outline: none; border-color: #10b981; }
+    .tcppick-inp:focus { outline: none; border-color: var(--emerald); }
     .tcppick-stats {
       display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; text-align: center;
     }
     .tcppick-stat-box {
-      background: #0b1120; border: 1px solid #1e293b; border-radius: 10px; padding: 7px 6px;
+      background: var(--card-2); border: 1px solid var(--border); border-radius: 11px; padding: 7px 6px;
     }
-    .tcppick-stat-num { font-size: 16px; font-weight: 900; }
-    .tcppick-stat-lbl { font-size: 10px; font-weight: 700; color: #94a3b8; text-transform: uppercase; }
+    .tcppick-stat-num { font-size: 16px; font-weight: 900; font-variant-numeric: tabular-nums; }
+    .tcppick-stat-lbl { font-size: 10px; font-weight: 700; color: var(--muted); text-transform: uppercase; }
     .tcppick-actions { display: flex; flex-wrap: wrap; gap: 6px; }
     .tcppick-btn {
-      padding: 8px 11px; border-radius: 10px; border: 1px solid #334155;
-      background: #1e293b; color: #f8fafc; font-size: 12px; font-weight: 800; cursor: pointer;
+      padding: 8px 11px; border-radius: 10px; border: 1px solid var(--border-light);
+      background: var(--subtle); color: var(--text); font-size: 12px; font-weight: 800; cursor: pointer;
     }
-    .tcppick-btn-green { background: #10b981; color: #022c22; border-color: #10b981; }
-    .tcppick-btn-amber { background: rgba(245,158,11,0.18); color: #fbbf24; border-color: rgba(245,158,11,0.45); }
-    .tcppick-btn-wa { background: #25d366; color: #052e16; border-color: #25d366; text-decoration: none; display: inline-flex; align-items: center; justify-content: center; }
+    .tcppick-btn-green { background: var(--emerald-dark); color: #ffffff; border-color: var(--emerald); }
+    .tcppick-btn-amber { background: var(--amber-bg); color: var(--amber-bright); border-color: var(--amber-border); }
+    .tcppick-btn-wa { background: var(--wa-green); color: #052e16; border-color: var(--wa-green); text-decoration: none; display: inline-flex; align-items: center; justify-content: center; }
     .tcppick-list { display: flex; flex-direction: column; gap: 6px; max-height: 52vh; overflow-y: auto; }
     .tcppick-row {
       display: flex; align-items: center; justify-content: space-between; gap: 8px;
-      padding: 8px 10px; border-radius: 11px; background: #0b1120; border: 1px solid #1e293b;
+      padding: 8px 10px; border-radius: 11px; background: var(--card-2); border: 1px solid var(--border);
     }
-    .tcppick-row.state-A { border-color: #10b981; background: rgba(16,185,129,0.1); }
-    .tcppick-row.state-B { border-color: #38bdf8; background: rgba(56,189,248,0.1); }
-    .tcppick-row.state-P { border-color: #f59e0b; background: rgba(245,158,11,0.1); }
+    .tcppick-row.state-A { border-color: var(--emerald); background: var(--emerald-bg); }
+    .tcppick-row.state-B { border-color: var(--sky); background: var(--sky-bg); }
+    .tcppick-row.state-P { border-color: var(--amber); background: var(--amber-bg); }
     .tcppick-name {
-      flex: 1; font-size: 13.5px; font-weight: 700; cursor: pointer;
+      flex: 1; font-size: 13.5px; font-weight: 700; color: var(--text); cursor: pointer;
       display: flex; align-items: center; gap: 6px; user-select: none;
     }
     .tcppick-pills { display: flex; gap: 5px; align-items: center; }
     .tcppick-pill {
-      min-width: 34px; max-width: 82px; padding: 5px 8px; border-radius: 8px; border: 1px solid #334155;
-      background: #1e293b; color: #cbd5e1; font-size: 11px; font-weight: 800; cursor: pointer;
+      min-width: 34px; max-width: 82px; padding: 5px 8px; border-radius: 8px; border: 1px solid var(--border-light);
+      background: var(--subtle); color: var(--text-sec); font-size: 11px; font-weight: 800; cursor: pointer;
       white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     }
-    .tcppick-pill.active-A { background: #10b981; border-color: #10b981; color: #022c22; }
-    .tcppick-pill.active-B { background: #38bdf8; border-color: #38bdf8; color: #082f49; }
+    .tcppick-pill.active-A { background: var(--emerald-dark); border-color: var(--emerald); color: #ffffff; }
+    .tcppick-pill.active-B { background: var(--sky); border-color: var(--sky); color: #ffffff; }
     .tcppick-del {
-      padding: 5px 8px; border-radius: 8px; border: 1px solid #7f1d1d;
-      background: rgba(225,29,72,0.2); color: #fda4af; font-size: 11px; font-weight: 800; cursor: pointer;
+      padding: 5px 8px; border-radius: 8px; border: 1px solid var(--rose-border);
+      background: var(--rose-bg); color: var(--rose-bright); font-size: 11px; font-weight: 800; cursor: pointer;
     }
     .tcppick-add-row { display: flex; gap: 6px; }
   `;
@@ -115,7 +115,10 @@
   view.innerHTML = `
     <div class="tcppick-card">
       <div class="tcppick-head">
-        <span class="tcppick-title">👥 Match-Day Team Picker</span>
+        <span class="tcppick-title">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M22 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
+          Match-Day Team Picker
+        </span>
         <button type="button" class="tcppick-btn" id="tcppick-manage-btn" style="padding:5px 9px;font-size:11px;">Edit Pool</button>
       </div>
       <div class="tcppick-body">
@@ -126,21 +129,21 @@
 
         <div class="tcppick-stats">
           <div class="tcppick-stat-box">
-            <div class="tcppick-stat-num" id="tcppick-cnt-A" style="color:#34d399;">0</div>
+            <div class="tcppick-stat-num" id="tcppick-cnt-A" style="color:var(--emerald-bright);">0</div>
             <div class="tcppick-stat-lbl" id="tcppick-lbl-A">Team A</div>
           </div>
           <div class="tcppick-stat-box">
-            <div class="tcppick-stat-num" id="tcppick-cnt-B" style="color:#38bdf8;">0</div>
+            <div class="tcppick-stat-num" id="tcppick-cnt-B" style="color:var(--sky);">0</div>
             <div class="tcppick-stat-lbl" id="tcppick-lbl-B">Team B</div>
           </div>
           <div class="tcppick-stat-box">
-            <div class="tcppick-stat-num" id="tcppick-cnt-P" style="color:#fbbf24;">0</div>
+            <div class="tcppick-stat-num" id="tcppick-cnt-P" style="color:var(--amber-bright);">0</div>
             <div class="tcppick-stat-lbl">Present</div>
           </div>
         </div>
 
         <div class="tcppick-actions">
-          <button type="button" class="tcppick-btn tcppick-btn-amber" id="tcppick-shuffle" style="flex:1;">🎲 Auto-Shuffle</button>
+          <button type="button" class="tcppick-btn tcppick-btn-amber" id="tcppick-shuffle" style="flex:1;">Auto-Shuffle</button>
           <button type="button" class="tcppick-btn" id="tcppick-clear">Clear</button>
         </div>
 
@@ -149,16 +152,16 @@
           <button type="button" class="tcppick-btn tcppick-btn-green" id="tcppick-add-btn">Add</button>
         </div>
 
-        <input id="tcppick-search" class="tcppick-inp" placeholder="🔍 Search master player pool..." style="padding:7px 10px;font-size:12px;" />
+        <input id="tcppick-search" class="tcppick-inp" placeholder="Search master player pool..." style="padding:7px 10px;font-size:13px;" />
 
-        <div style="font-size:11px;color:#94a3b8;">
+        <div style="font-size:11px;color:var(--muted);">
           Tip: Tap a team button to assign directly, or tap a <strong>player's name</strong> to mark Present and hit <strong>Auto-Shuffle</strong>.
         </div>
 
         <div class="tcppick-list" id="tcppick-list"></div>
 
         <div class="tcppick-grid-2" style="margin-top:4px;">
-          <button type="button" class="tcppick-btn tcppick-btn-green" id="tcppick-load-match" style="padding:11px;">▶ Load into New Match</button>
+          <button type="button" class="tcppick-btn tcppick-btn-green" id="tcppick-load-match" style="padding:11px;">Load into New Match</button>
           <a href="#" target="_blank" rel="noopener" class="tcppick-btn tcppick-btn-wa" id="tcppick-wa-share" style="padding:11px;">Share to WhatsApp</a>
         </div>
       </div>
@@ -280,14 +283,14 @@
     const filtered = playerPool.filter(p => !q || p.toLowerCase().includes(q));
 
     if (!filtered.length) {
-      listEl.innerHTML = `<div style="text-align:center;color:#94a3b8;font-size:12.5px;padding:18px;">No players found. Add players above to build your TCP master list.</div>`;
+      listEl.innerHTML = `<div style="text-align:center;color:var(--muted);font-size:12.5px;padding:18px;">No players found. Add players above to build your TCP master list.</div>`;
       updateSummary();
       return;
     }
 
     listEl.innerHTML = filtered.map(name => {
       const st = assignments[name] || '';
-      const badge = st === 'P' ? '<span style="font-size:10px;color:#fbbf24;">✓ Present</span>' : '';
+      const badge = st === 'P' ? '<span style="font-size:10px;color:var(--amber-bright);">✓ Present</span>' : '';
       const safe = esc(name);
       return `
         <div class="tcppick-row ${st ? 'state-' + st : ''}" data-player="${safe}">
@@ -345,20 +348,28 @@
     }
   }
 
+  function syncPickerActive() {
+    document.querySelectorAll('.nav-tab').forEach(t => t.classList.toggle('active', t.id === 'nav-more'));
+    const tabBtn = document.getElementById('nav-picker');
+    if (tabBtn) tabBtn.classList.add('active');
+  }
+
   function openPickerTab() {
     mountView();
     loadPool();
     syncAdminFlag();
     isPickerOpen = true;
+    const sheet = document.getElementById('more-sheet-backdrop');
+    if (sheet) sheet.classList.remove('open');
     const main = document.getElementById('app-main');
     if (main) main.style.display = 'none';
     const tossView = document.getElementById('tcptoss-view');
     if (tossView) tossView.classList.remove('open');
+    const tossTab = document.getElementById('nav-toss');
+    if (tossTab) tossTab.classList.remove('active');
     view.classList.add('open');
 
-    document.querySelectorAll('.nav-tab').forEach(t => t.classList.remove('active'));
-    const tabBtn = document.getElementById('nav-picker');
-    if (tabBtn) tabBtn.classList.add('active');
+    syncPickerActive();
     renderList();
     scrollTopSafe();
   }
@@ -447,31 +458,31 @@
 
   function injectPickerNav() {
     mountView();
-    const nav = document.querySelector('.nav-tabs');
-    if (!nav) return;
+    const grid = document.getElementById('more-sheet-grid');
+    if (!grid) return;
     if (!document.getElementById('nav-picker')) {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.id = 'nav-picker';
-      btn.className = 'nav-tab';
-      btn.textContent = '👥 Picker';
+      btn.className = 'more-tile';
+      btn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M22 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg><span>Picker</span>';
       btn.onclick = (e) => {
         e.preventDefault();
         e.stopPropagation();
         openPickerTab();
       };
-      const anchor = document.getElementById('nav-toss') || document.getElementById('nav-setup');
-      if (anchor) nav.insertBefore(btn, anchor);
-      else nav.appendChild(btn);
+      const anchor = document.getElementById('nav-toss') || document.getElementById('tcppr-nav-btn') || document.getElementById('nav-setup');
+      if (anchor) grid.insertBefore(btn, anchor);
+      else grid.appendChild(btn);
     }
     if (isPickerOpen) {
-      document.querySelectorAll('.nav-tab').forEach(t => t.classList.toggle('active', t.id === 'nav-picker'));
+      syncPickerActive();
     }
   }
 
   document.addEventListener('click', (e) => {
-    const navBtn = e.target.closest('.nav-tab, .brand-btn');
-    if (!navBtn || navBtn.id === 'nav-picker') return;
+    const navBtn = e.target.closest('.nav-tab, .more-tile, .brand-btn');
+    if (!navBtn || navBtn.id === 'nav-picker' || navBtn.id === 'nav-more' || navBtn.id === 'tcp-stats-nav-btn' || navBtn.id === 'tcppr-nav-btn' || navBtn.id === 'tcpr-manage-btn') return;
     if (isPickerOpen) closePickerTab();
   }, true);
 
