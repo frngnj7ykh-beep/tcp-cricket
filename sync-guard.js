@@ -29,6 +29,8 @@
   let lockUnsub = null;
   let bootAttempts = 0;
   let fallbackResetTimer = null;
+  let claimInFlight = false;
+  let takeoverInFlight = false;
 
   // --- 1. Styles & Admin Lock Banner (pure CSS class toggle on <body>) ---
   const style = document.createElement('style');
@@ -51,6 +53,7 @@
       padding: 6px 10px; font-size: 12px; font-weight: 800; cursor: pointer;
       white-space: nowrap; flex-shrink: 0;
     }
+    #tcpsg-takeover:disabled { opacity: 0.65; cursor: wait; }
   `;
   document.head.appendChild(style);
 
@@ -67,6 +70,32 @@
     const bridge = getBridge();
     if (bridge && typeof bridge.getInfo === 'function') return bridge.getInfo();
     return { mode: 'local', enabled: false, user: null, isAdmin: false, db: null, auth: null };
+  }
+
+  function getServerTimestampValue() {
+    try {
+      if (window.firebase && firebase.firestore && firebase.firestore.FieldValue && firebase.firestore.FieldValue.serverTimestamp) {
+        return firebase.firestore.FieldValue.serverTimestamp();
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  function getLockTimestampMs(data) {
+    if (!data) return 0;
+    const sv = data.serverUpdatedAt;
+    if (sv && typeof sv.toMillis === 'function') {
+      const ms = sv.toMillis();
+      if (Number.isFinite(ms) && ms > 0) return ms;
+    }
+    if (sv && typeof sv.seconds === 'number') {
+      return sv.seconds * 1000;
+    }
+    return Number(data.updatedAt) || 0;
+  }
+
+  function getLockHolderName(data) {
+    return (data && (data.userName || data.email)) || 'Another admin';
   }
 
   function setPillSafe(phase) {
@@ -111,51 +140,193 @@
     return !!(cur.mode === 'cloud' && cur.enabled && cur.user && cur.user.email && cur.isAdmin);
   }
 
+  function isDataLockedByOther(data, nowMs) {
+    if (!data || !data.deviceId || data.released) return false;
+    if (data.deviceId === deviceId) return false;
+    const ts = getLockTimestampMs(data);
+    if (!ts) return false;
+    const now = typeof nowMs === 'number' ? nowMs : Date.now();
+    return (now - ts) < LOCK_TIMEOUT_MS;
+  }
+
   function isLockHeldByOther() {
     if (!isActiveAdmin()) return false;
-    if (!lockData || !lockData.deviceId) return false;
-    if (lockData.deviceId === deviceId) return false;
-    return (Date.now() - (lockData.updatedAt || 0)) < LOCK_TIMEOUT_MS;
+    return isDataLockedByOther(lockData);
   }
 
   function applyLockUI() {
     const locked = isLockHeldByOther();
     document.body.classList.toggle('tcpsg-is-locked', locked);
     if (locked && lockData) {
-      const who = lockData.userName || lockData.email || 'Another admin';
+      const who = getLockHolderName(lockData);
       const nextMsg = `🔒 ${who} is scoring live (locked to prevent overwrite)`;
       const msg = document.getElementById('tcpsg-msg');
       if (msg && msg.textContent !== nextMsg) msg.textContent = nextMsg;
     }
   }
 
-  async function claimLock(force) {
-    const info = getInfo();
-    if (!isActiveAdmin(info)) return;
-    const ref = getLockRef();
-    if (!ref) return;
-
-    const now = Date.now();
-    const alreadyOwned = lockData && lockData.deviceId === deviceId;
-    if (!force && alreadyOwned && (now - lastLockWriteAt) < LOCK_HEARTBEAT_MS) {
-      return;
-    }
-
+  function buildLockPayload(info, now) {
     const payload = {
       deviceId: deviceId,
       email: info.user.email || '',
       userName: info.user.displayName || (info.user.email ? info.user.email.split('@')[0] : 'Admin'),
-      updatedAt: now
+      updatedAt: now,
+      released: false
     };
-    lockData = payload;
-    lastLockWriteAt = now;
+    const sv = getServerTimestampValue();
+    if (sv) payload.serverUpdatedAt = sv;
+    return payload;
+  }
+
+  async function claimLock(force) {
+    const info = getInfo();
+    if (!isActiveAdmin(info)) return { claimed: false, reason: 'not-admin' };
+    const ref = getLockRef();
+    if (!ref) return { claimed: false, reason: 'no-db' };
+
+    const now = Date.now();
+    const alreadyOwned = lockData && lockData.deviceId === deviceId && !lockData.released;
+    if (!force && alreadyOwned && (now - lastLockWriteAt) < LOCK_HEARTBEAT_MS) {
+      return { claimed: true, throttled: true };
+    }
+    if (!force && claimInFlight) {
+      return { claimed: false, reason: 'in-flight' };
+    }
+
+    const payload = buildLockPayload(info, now);
+
+    if (force) {
+      lockData = Object.assign({}, payload, { serverUpdatedAt: null });
+      lastLockWriteAt = now;
+      applyLockUI();
+      try {
+        await ref.set(payload);
+        return { claimed: true };
+      } catch (err) {
+        return { claimed: false, error: err };
+      }
+    }
+
+    claimInFlight = true;
+    try {
+      if (info.db && typeof info.db.runTransaction === 'function') {
+        const result = await info.db.runTransaction(async (tx) => {
+          const snap = await tx.get(ref);
+          const cur = snap && snap.exists ? snap.data() : null;
+          if (isDataLockedByOther(cur, Date.now())) {
+            return { claimed: false, holder: cur };
+          }
+          tx.set(ref, payload);
+          return { claimed: true };
+        });
+
+        if (result && result.claimed) {
+          lockData = Object.assign({}, payload, { serverUpdatedAt: null });
+          lastLockWriteAt = now;
+          applyLockUI();
+          return { claimed: true };
+        }
+        if (result && result.holder) {
+          lockData = result.holder;
+          applyLockUI();
+          return { claimed: false, holder: result.holder };
+        }
+      } else {
+        // Fallback when runTransaction is unavailable
+        if (isDataLockedByOther(lockData, now)) {
+          applyLockUI();
+          return { claimed: false, holder: lockData };
+        }
+        lockData = Object.assign({}, payload, { serverUpdatedAt: null });
+        lastLockWriteAt = now;
+        applyLockUI();
+        await ref.set(payload);
+        return { claimed: true };
+      }
+    } catch (_) {
+      // Transient offline error: do not override another holder's lock
+      if (isDataLockedByOther(lockData, Date.now())) {
+        applyLockUI();
+        return { claimed: false, holder: lockData };
+      }
+    } finally {
+      claimInFlight = false;
+    }
+    return { claimed: false };
+  }
+
+  async function releaseLock() {
+    const info = getInfo();
+    if (!isActiveAdmin(info)) return false;
+    if (!lockData || lockData.deviceId !== deviceId || lockData.released) return false;
+    const ref = getLockRef();
+    if (!ref) return false;
+
+    const releasePayload = {
+      deviceId: '',
+      email: '',
+      userName: '',
+      updatedAt: 0,
+      serverUpdatedAt: null,
+      released: true
+    };
+    lockData = releasePayload;
+    lastLockWriteAt = 0;
     applyLockUI();
-    try { await ref.set(payload); } catch (_) {}
+    try {
+      await ref.set(releasePayload);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  async function takeOverFlow() {
+    if (takeoverInFlight) return false;
+    const info = getInfo();
+    if (!isActiveAdmin(info)) return false;
+
+    const who = getLockHolderName(lockData);
+    const ok = typeof window.confirm === 'function'
+      ? window.confirm(`Take over live scoring from ${who}?\n\nLatest scores will load from Cloud first so nothing gets overwritten.`)
+      : true;
+    if (!ok) return false;
+
+    takeoverInFlight = true;
+    const takeoverBtn = document.getElementById('tcpsg-takeover');
+    if (takeoverBtn) {
+      takeoverBtn.disabled = true;
+      takeoverBtn.textContent = 'Syncing...';
+    }
+
+    try {
+      const bridge = getBridge();
+      if (bridge && typeof bridge.pullLatest === 'function') {
+        const pullRes = await bridge.pullLatest();
+        if (!pullRes || !pullRes.ok) {
+          if (typeof window.alert === 'function') {
+            window.alert('Could not load the latest scores from Cloud. Check your connection and try again.');
+          }
+          return false;
+        }
+      }
+      const claimRes = await claimLock(true);
+      return !!(claimRes && claimRes.claimed);
+    } finally {
+      takeoverInFlight = false;
+      if (takeoverBtn) {
+        takeoverBtn.disabled = false;
+        takeoverBtn.textContent = 'Take Over';
+      }
+    }
   }
 
   // Expose tiny API used directly by index.html (no MutationObserver needed)
   window.TCPSyncGuard = {
     isLockedByOther: isLockHeldByOther,
+    claimLock: claimLock,
+    releaseLock: releaseLock,
+    takeOver: takeOverFlow,
     onStateChange: function () {
       attachLockListener();
       applyLockUI();
@@ -173,7 +344,7 @@
   const takeoverBtn = document.getElementById('tcpsg-takeover');
   if (takeoverBtn) {
     takeoverBtn.addEventListener('click', () => {
-      claimLock(true);
+      takeOverFlow();
     });
   }
 
@@ -191,7 +362,7 @@
       return;
     }
 
-    // Claim/refresh scorer lock on keypad button taps (throttled every 30s)
+    // Claim/refresh scorer lock on keypad button taps (atomic tx + 30s throttle)
     if (isActiveAdmin() && !isLockHeldByOther() && e.target.closest('.keypad-card button')) {
       claimLock(false);
     }

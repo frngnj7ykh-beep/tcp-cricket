@@ -1275,6 +1275,39 @@
         }
       }
 
+      async function forcePullCloudState() {
+        if (state.mode !== 'cloud' || !fb.enabled || !fb.db) {
+          return { ok: true, applied: false };
+        }
+        try {
+          var ref = fb.db.collection('tcp_cricket').doc('state');
+          var snap;
+          try {
+            snap = await ref.get({ source: 'server' });
+          } catch (srcErr) {
+            // Fallback to default get() if server-only source option fails
+            snap = await ref.get();
+          }
+          if (snap && snap.exists) {
+            applyRemoteState(snap.data() || {}, true);
+            setSyncState('cloud');
+            return { ok: true, applied: true };
+          }
+          syncMeta.dirty = false;
+          setSyncState('cloud');
+          return { ok: true, applied: false };
+        } catch (err) {
+          return { ok: false, error: err };
+        }
+      }
+
+      function releaseScorerLock() {
+        if (window.TCPSyncGuard && typeof window.TCPSyncGuard.releaseLock === 'function') {
+          return window.TCPSyncGuard.releaseLock();
+        }
+        return Promise.resolve(false);
+      }
+
       async function persistState() {
         var now = Date.now();
         var active = getActiveMatch();
@@ -1359,6 +1392,7 @@
         flush: function () { return flushStateToCloud(); },
         reconcile: function () { return reconcileCloudState(); },
         refreshViewer: function () { return refreshViewerCloudState(); },
+        pullLatest: function () { return forcePullCloudState(); },
         setPill: function (phase) { setSyncState(phase); },
         onRender: function (cb) {
           if (typeof cb === 'function' && renderCallbacks.indexOf(cb) < 0) {
@@ -1846,7 +1880,10 @@
           }
         }
 
-        persistState();
+        var pSave = persistState();
+        if (m.status === 'completed' && pSave && typeof pSave.then === 'function') {
+          pSave.then(function () { releaseScorerLock(); }, function () {});
+        }
         render();
 
         if (overEnded && !inningsOver) {
@@ -3337,6 +3374,7 @@
           }
         } else if (action === 'sign-out') {
           if (!fb.auth) return;
+          try { await releaseScorerLock(); } catch (err) {}
           await fb.auth.signOut();
           state.previewViewer = false;
           closeModal();
@@ -3962,6 +4000,7 @@
           mE.status = 'completed';
           closeModal();
           await persistState();
+          await releaseScorerLock();
           render();
           showToast('Match completed!');
         } else if (form.id === 'wicket-form') {
@@ -4095,7 +4134,7 @@
 <script>
   (function () {
     // Bump this version string whenever deploying changes to external JS files
-    var v = '20261228b';
+    var v = '20261228c';
     ['stats.js', 'roles.js', 'players-roles.js', 'sync-guard.js', 'batter-fix.js', 'toss.js', 'team-picker.js'].forEach(function (file) {
       var s = document.createElement('script');
       s.src = file + '?v=' + v;
