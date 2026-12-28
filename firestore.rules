@@ -19,17 +19,19 @@ service cloud.firestore {
 
     function isAdmin() {
       return isSignedIn() && exists(/databases/$(database)/documents/tcp_cricket/admins) && (
-        (adminsDoc().primaryAdmin is string && adminsDoc().primaryAdmin.lower() == email()) ||
-        (adminsDoc().admins is list && email() in adminsDoc().admins)
+        ('primaryAdmin' in adminsDoc() && adminsDoc().primaryAdmin is string && adminsDoc().primaryAdmin.lower() == email()) ||
+        ('admins' in adminsDoc() && adminsDoc().admins is list && email() in adminsDoc().admins)
       );
     }
 
     function isSuperAdmin() {
       return isSignedIn() && (
         (exists(/databases/$(database)/documents/tcp_cricket/roles) &&
+          'superAdmins' in rolesDoc() &&
           rolesDoc().superAdmins is list &&
           email() in rolesDoc().superAdmins) ||
         (exists(/databases/$(database)/documents/tcp_cricket/admins) &&
+          'primaryAdmin' in adminsDoc() &&
           adminsDoc().primaryAdmin is string &&
           adminsDoc().primaryAdmin.lower() == email())
       );
