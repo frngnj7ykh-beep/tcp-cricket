@@ -1,10 +1,24 @@
 /* =========================================================
    TCP Cricket — Super Admin & Admin (Scorer) Roles Add-On
-   Add <script src="roles.js?v=1"></script> before </body>
+   (Zero MutationObserver, preserves #auth-header-text span,
+    no full-state Firestore reads, XSS-safe)
    ========================================================= */
 (function () {
   if (window.__TCP_ROLES_LOADED__) return;
   window.__TCP_ROLES_LOADED__ = true;
+
+  const MAX_BOOT_RETRIES = 25;
+  let bootAttempts = 0;
+
+  function esc(str) {
+    return String(str == null ? '' : str)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+
+  function getBridge() {
+    return window.__TCP_SYNC_BRIDGE__ || null;
+  }
 
   // --- 1. Styles ---
   const style = document.createElement('style');
@@ -35,16 +49,8 @@
       cursor: pointer;
       white-space: nowrap;
     }
-    .tcpr-btn-dark {
-      background: #1e293b;
-      color: #f8fafc;
-      border: 1px solid #334155;
-    }
-    .tcpr-btn-red {
-      background: #7f1d1d;
-      color: #fecaca;
-      border: 1px solid #ef4444;
-    }
+    .tcpr-btn-dark { background: #1e293b; color: #f8fafc; border: 1px solid #334155; }
+    .tcpr-btn-red { background: #7f1d1d; color: #fecaca; border: 1px solid #ef4444; }
     #tcpr-manage-btn {
       display: none;
       align-items: center;
@@ -61,7 +67,6 @@
       flex-shrink: 0;
     }
     #tcpr-manage-btn.show { display: inline-flex; }
-
     #tcpr-modal {
       position: fixed;
       inset: 0;
@@ -77,12 +82,13 @@
     .tcpr-box {
       width: 100%;
       max-width: 430px;
+      max-height: 85dvh;
       max-height: 85vh;
       overflow-y: auto;
       background: #111827;
       border: 1px solid #334155;
       border-radius: 16px;
-      padding: 16px;
+      padding: 16px calc(16px) calc(16px + env(safe-area-inset-bottom, 0px));
       color: #f8fafc;
     }
     .tcpr-row {
@@ -96,11 +102,7 @@
       border-radius: 10px;
       margin-bottom: 8px;
     }
-    .tcpr-email {
-      font-size: 13px;
-      font-weight: 700;
-      word-break: break-all;
-    }
+    .tcpr-email { font-size: 13px; font-weight: 700; word-break: break-all; }
     .tcpr-tag {
       font-size: 10px;
       font-weight: 800;
@@ -111,11 +113,7 @@
     }
     .tcpr-tag-super { background: rgba(234,179,8,0.2); color: #fde047; }
     .tcpr-tag-scorer { background: rgba(16,185,129,0.2); color: #34d399; }
-    .tcpr-input-row {
-      display: flex;
-      gap: 8px;
-      margin: 12px 0;
-    }
+    .tcpr-input-row { display: flex; gap: 8px; margin: 12px 0; }
     .tcpr-input {
       flex: 1;
       background: #0f172a;
@@ -123,14 +121,9 @@
       border-radius: 8px;
       padding: 8px 10px;
       color: #f8fafc;
-      font-size: 13px;
+      font-size: 16px;
     }
-    .tcpr-note {
-      font-size: 11px;
-      color: #94a3b8;
-      line-height: 1.45;
-      margin-top: 8px;
-    }
+    .tcpr-note { font-size: 11px; color: #94a3b8; line-height: 1.45; margin-top: 8px; }
   `;
   document.head.appendChild(style);
 
@@ -139,12 +132,17 @@
   let superAdmins = [];
   let rolesLoaded = false;
   let allKnownAdmins = [];
+  let rolesUnsub = null;
 
   const norm = (e) => String(e || '').trim().toLowerCase();
 
-  function isAppAdminUI() {
-    const btns = Array.from(document.querySelectorAll('button'));
-    return btns.some(b => /admin\s*✓/i.test(b.textContent) || /👑\s*super/i.test(b.textContent) || /🏏\s*scorer/i.test(b.textContent));
+  function isAppAdmin() {
+    const b = getBridge();
+    if (b && typeof b.getInfo === 'function') {
+      const info = b.getInfo();
+      return Boolean(info.mode === 'cloud' && info.isAdminUI);
+    }
+    return false;
   }
 
   function isSuperAdmin() {
@@ -153,7 +151,7 @@
   }
 
   function isScorerOnly() {
-    return rolesLoaded && superAdmins.length > 0 && isAppAdminUI() && !isSuperAdmin();
+    return rolesLoaded && superAdmins.length > 0 && isAppAdmin() && !isSuperAdmin();
   }
 
   // --- 3. Claim Banner & Role Manager Modal ---
@@ -161,7 +159,7 @@
   banner.id = 'tcpr-banner';
   banner.innerHTML = `
     <span>👑 No Super Admin set yet. Claim Super Admin for your account?</span>
-    <button class="tcpr-btn" id="tcpr-claim-btn">Claim Super Admin</button>
+    <button type="button" class="tcpr-btn" id="tcpr-claim-btn">Claim Super Admin</button>
   `;
   document.body.prepend(banner);
 
@@ -174,19 +172,16 @@
           <div style="font-size:17px;font-weight:800;">👑 TCP Role Manager</div>
           <div style="font-size:11px;color:#94a3b8;">Promote or demote Super Admins</div>
         </div>
-        <button class="tcpr-btn tcpr-btn-dark" id="tcpr-close">✕</button>
+        <button type="button" class="tcpr-btn tcpr-btn-dark" id="tcpr-close">✕</button>
       </div>
-
       <div class="tcpr-input-row">
         <input class="tcpr-input" id="tcpr-add-email" type="email" placeholder="Add Super Admin email..." />
-        <button class="tcpr-btn" id="tcpr-add-btn">+ Add</button>
+        <button type="button" class="tcpr-btn" id="tcpr-add-btn">+ Add</button>
       </div>
-
       <div id="tcpr-list"></div>
-
       <div class="tcpr-note">
-        <b>👑 Super Admin:</b> Full access (Edit/Reopen completed matches, Delete history, Manage Saved Teams & Admins).<br>
-        <b>🏏 Admin (Scorer):</b> Can start & score live matches, add late players, end innings/match, and fix live typos. Cannot delete history, edit finished matches, or alter master teams.
+        <b>👑 Super Admin:</b> Full access (Edit/Reopen completed matches, Delete history, Manage Saved Teams &amp; Admins).<br>
+        <b>🏏 Admin (Scorer):</b> Can start &amp; score live matches, add late players, end innings/match, and fix live typos. Cannot delete history, reopen finished matches, or alter master teams.
       </div>
     </div>
   `;
@@ -200,7 +195,9 @@
       return;
     }
     try {
-      const db = firebase.firestore();
+      const b = getBridge();
+      const db = b && b.getInfo ? b.getInfo().db : (window.firebase && firebase.firestore ? firebase.firestore() : null);
+      if (!db) return;
       await db.collection('tcp_cricket').doc('roles').set({
         superAdmins: clean,
         updatedAt: new Date().toISOString()
@@ -213,15 +210,16 @@
   async function loadKnownAdmins() {
     const set = new Set(superAdmins);
     try {
-      const db = firebase.firestore();
-      const tryDocs = [['tcp_cricket', 'admins'], ['tcp_cricket', 'config'], ['tcp_cricket', 'state']];
-      for (const [col, id] of tryDocs) {
-        const snap = await db.collection(col).doc(id).get();
-        if (!snap.exists) continue;
-        const d = snap.data() || {};
-        const arr = d.admins || d.adminEmails || d.list || [];
-        if (Array.isArray(arr)) arr.forEach(e => set.add(norm(e)));
-        if (d.primaryAdmin) set.add(norm(d.primaryAdmin));
+      const b = getBridge();
+      const db = b && b.getInfo ? b.getInfo().db : (window.firebase && firebase.firestore ? firebase.firestore() : null);
+      if (db) {
+        const snap = await db.collection('tcp_cricket').doc('admins').get();
+        if (snap.exists) {
+          const d = snap.data() || {};
+          const arr = d.admins || [];
+          if (Array.isArray(arr)) arr.forEach(e => set.add(norm(e)));
+          if (d.primaryAdmin) set.add(norm(d.primaryAdmin));
+        }
       }
     } catch (_) {}
     allKnownAdmins = Array.from(set).filter(Boolean).sort();
@@ -237,19 +235,20 @@
     listEl.innerHTML = emails.map(email => {
       const isSup = superAdmins.includes(email);
       const isMe = email === norm(currentEmail);
+      const safe = esc(email);
       return `
         <div class="tcpr-row">
           <div>
-            <div class="tcpr-email">${email} ${isMe ? '(You)' : ''}</div>
+            <div class="tcpr-email">${safe} ${isMe ? '(You)' : ''}</div>
             <span class="tcpr-tag ${isSup ? 'tcpr-tag-super' : 'tcpr-tag-scorer'}">
               ${isSup ? '👑 Super Admin' : '🏏 Admin (Scorer)'}
             </span>
           </div>
           ${isSup
             ? (superAdmins.length > 1 && !isMe
-                ? `<button class="tcpr-btn tcpr-btn-red" data-demote="${email}">Make Scorer</button>`
+                ? `<button type="button" class="tcpr-btn tcpr-btn-red" data-demote="${safe}">Make Scorer</button>`
                 : `<span style="font-size:11px;color:#64748b;">Primary</span>`)
-            : `<button class="tcpr-btn" data-promote="${email}">Make Super</button>`
+            : `<button type="button" class="tcpr-btn" data-promote="${safe}">Make Super</button>`
           }
         </div>
       `;
@@ -263,31 +262,29 @@
     });
   }
 
-  // --- 5. Enforce Permissions & Update UI ---
+  // --- 5. Enforce Permissions & Update UI (without clobbering #auth-header-text) ---
   function applyRolesToUI() {
-    const loggedInAsAdmin = isAppAdminUI();
+    const loggedInAsAdmin = isAppAdmin();
 
-    // Show 1-tap claim banner only if no Super Admin exists yet
     if (rolesLoaded && superAdmins.length === 0 && currentEmail && loggedInAsAdmin) {
       banner.classList.add('show');
     } else {
       banner.classList.remove('show');
     }
 
-    // Update top-right Admin badge text
-    const allBtns = Array.from(document.querySelectorAll('button')).filter(b => !b.closest('#tcpr-modal') && !b.closest('#tcpr-banner'));
-    const adminBadge = allBtns.find(b => /admin\s*✓|👑\s*super|🏏\s*scorer/i.test(b.textContent));
-    if (adminBadge && rolesLoaded && superAdmins.length > 0) {
+    // Update inner #auth-header-text span ONLY (never wipe #auth-header-btn children)
+    const authText = document.getElementById('auth-header-text');
+    if (authText && loggedInAsAdmin && rolesLoaded && superAdmins.length > 0) {
       const targetText = isSuperAdmin() ? '👑 Super Admin' : '🏏 Scorer';
-      if (adminBadge.textContent.trim() !== targetText) {
-        adminBadge.textContent = targetText;
+      if (authText.textContent !== targetText) {
+        authText.textContent = targetText;
       }
     }
 
-    // Mount "👑 Roles" button in top nav for Super Admins
+    // Mount "👑 Access" button in top nav for Super Admins
     let manageBtn = document.getElementById('tcpr-manage-btn');
     if (!manageBtn) {
-      const anchor = allBtns.find(b => /admins|teams/i.test(b.textContent));
+      const anchor = document.getElementById('nav-admins') || document.getElementById('nav-teams');
       if (anchor && anchor.parentElement) {
         manageBtn = document.createElement('button');
         manageBtn.id = 'tcpr-manage-btn';
@@ -302,31 +299,24 @@
       }
     }
     if (manageBtn) {
-      manageBtn.classList.toggle('show', isSuperAdmin());
+      manageBtn.classList.toggle('show', isSuperAdmin() && loggedInAsAdmin);
     }
 
-    // Enforce Scorer-only restrictions
+    // Enforce Scorer-only UI restrictions
     const scorer = isScorerOnly();
-    allBtns.forEach(btn => {
+    const adminsTab = document.getElementById('nav-admins');
+    if (adminsTab) adminsTab.classList.toggle('tcpr-hidden', scorer);
+
+    const main = document.getElementById('app-main');
+    if (!main) return;
+    main.querySelectorAll('button').forEach(btn => {
+      const action = btn.dataset.action || '';
       const txt = btn.textContent.trim();
-
-      // 1. Hide "Admins" tab & "Teams" tab management for Scorers
-      if (/^admins$/i.test(txt) || /add admin|remove admin/i.test(txt)) {
+      if (action === 'confirm-delete' || action === 'do-delete' || action === 'team-delete' || action === 'remove-admin') {
         btn.classList.toggle('tcpr-hidden', scorer);
-      }
-
-      // 2. Hide Delete Match / Delete Team buttons for Scorers
-      if (/delete/i.test(txt) && !/undo/i.test(txt)) {
+      } else if (/^edit \/ reopen$/i.test(txt)) {
         btn.classList.toggle('tcpr-hidden', scorer);
-      }
-
-      // 3. Hide Reopen Completed Match buttons for Scorers
-      if (/reopen/i.test(txt)) {
-        btn.classList.toggle('tcpr-hidden', scorer);
-      }
-
-      // 4. Lock Saved Teams creation/editing for Scorers
-      if (/new team|create team|save team|edit team|load sample/i.test(txt)) {
+      } else if (['team-new', 'team-edit', 'team-ed-save', 'load-sample-teams'].includes(action)) {
         btn.classList.toggle('tcpr-hidden', scorer);
       }
     });
@@ -346,28 +336,36 @@
     saveSuperAdmins([...superAdmins, email]);
   };
 
-  function bootFirebaseListener() {
-    if (!window.firebase || !firebase.apps || !firebase.apps.length) {
-      setTimeout(bootFirebaseListener, 500);
+  function boot() {
+    const b = getBridge();
+    if (!b || typeof b.onRender !== 'function') {
+      if (++bootAttempts < MAX_BOOT_RETRIES) setTimeout(boot, 200);
       return;
     }
-    firebase.auth().onAuthStateChanged((user) => {
-      currentEmail = user && user.email ? norm(user.email) : '';
+    b.onRender(() => {
+      const info = b.getInfo();
+      currentEmail = info.user && info.user.email ? norm(info.user.email) : '';
       applyRolesToUI();
     });
-    firebase.firestore().collection('tcp_cricket').doc('roles').onSnapshot((snap) => {
-      rolesLoaded = true;
-      superAdmins = snap.exists && Array.isArray(snap.data().superAdmins)
-        ? snap.data().superAdmins.map(norm)
-        : [];
-      applyRolesToUI();
-      if (modal.classList.contains('open')) renderModalList();
-    }, () => {
-      rolesLoaded = true;
-    });
+
+    const info = b.getInfo();
+    currentEmail = info.user && info.user.email ? norm(info.user.email) : '';
+    if (info.db && !rolesUnsub) {
+      rolesUnsub = info.db.collection('tcp_cricket').doc('roles').onSnapshot((snap) => {
+        rolesLoaded = true;
+        superAdmins = snap.exists && Array.isArray(snap.data().superAdmins)
+          ? snap.data().superAdmins.map(norm)
+          : [];
+        applyRolesToUI();
+        if (modal.classList.contains('open')) renderModalList();
+      }, () => {
+        rolesLoaded = true;
+      });
+    } else if (!info.enabled && ++bootAttempts < MAX_BOOT_RETRIES) {
+      setTimeout(boot, 300);
+    }
+    applyRolesToUI();
   }
 
-  bootFirebaseListener();
-  const obs = new MutationObserver(() => applyRolesToUI());
-  obs.observe(document.body, { childList: true, subtree: true });
+  boot();
 })();

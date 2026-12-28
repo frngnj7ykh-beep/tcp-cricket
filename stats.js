@@ -252,12 +252,22 @@
   `;
   document.head.appendChild(style);
 
-  // --- 2. State ---
+  // --- 2. State & Helpers ---
   let activeTab = 'batting';
   let activeFilter = 'all';
   let cachedMatches = [];
 
-  // --- 3. Smart Match Discovery (LocalStorage + Firestore) ---
+  function esc(str) {
+    return String(str == null ? '' : str)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+
+  function getBridge() {
+    return window.__TCP_SYNC_BRIDGE__ || null;
+  }
+
+  // --- 3. Smart Match Discovery (Bridge + LocalStorage + single Firestore doc) ---
   function isMatchObject(obj) {
     if (!obj || typeof obj !== 'object') return false;
     return Array.isArray(obj.innings) && obj.innings.length > 0 && (obj.teamA || obj.team1 || obj.teams);
@@ -286,44 +296,33 @@
     const out = [];
     const seen = new Set();
 
-    try {
-      for (let i = 0; i < localStorage.length; i++) {
-        const key = localStorage.key(i);
-        const raw = localStorage.getItem(key);
-        if (!raw || (raw[0] !== '{' && raw[0] !== '[')) continue;
-        try {
-          extractMatchesFromAny(JSON.parse(raw), out, seen);
-        } catch (_) {}
-      }
-    } catch (_) {}
+    const b = getBridge();
+    if (b && typeof b.getMatches === 'function') {
+      extractMatchesFromAny(b.getMatches(), out, seen);
+    }
 
-    try {
-      if (window.firebase && firebase.apps && firebase.apps.length && firebase.firestore) {
-        const db = firebase.firestore();
-        const tryDocs = [
-          ['tcp_cricket', 'state'],
-          ['tcp_cricket', 'history'],
-          ['tcp_cricket', 'matches'],
-          ['tcp_cricket', 'current'],
-          ['tcp_cricket', 'live']
-        ];
-        await Promise.all(tryDocs.map(async ([col, docId]) => {
-          try {
-            const snap = await db.collection(col).doc(docId).get();
-            if (snap.exists) extractMatchesFromAny(snap.data(), out, seen);
-          } catch (_) {}
-        }));
-        try {
-          const colSnap = await db.collection('matches').get();
-          colSnap.forEach(d => extractMatchesFromAny(d.data(), out, seen));
-        } catch (_) {}
-      }
-    } catch (_) {}
+    if (!out.length) {
+      try {
+        const raw = localStorage.getItem('tcp_cricket_state_v3');
+        if (raw) extractMatchesFromAny(JSON.parse(raw), out, seen);
+      } catch (_) {}
+    }
 
-    out.sort((a, b) => {
+    // Fetch single authoritative Firestore state doc only if local/bridge is empty
+    if (!out.length) {
+      try {
+        const db = (b && b.getInfo && b.getInfo().db) || (window.firebase && firebase.apps && firebase.apps.length && firebase.firestore ? firebase.firestore() : null);
+        if (db) {
+          const snap = await db.collection('tcp_cricket').doc('state').get();
+          if (snap.exists) extractMatchesFromAny(snap.data(), out, seen);
+        }
+      } catch (_) {}
+    }
+
+    out.sort((a, b2) => {
       const da = new Date(a.date || a.createdAt || a.updatedAt || 0).getTime();
-      const db = new Date(b.date || b.createdAt || b.updatedAt || 0).getTime();
-      return db - da;
+      const db2 = new Date(b2.date || b2.createdAt || b2.updatedAt || 0).getTime();
+      return db2 - da;
     });
 
     cachedMatches = out;
@@ -409,7 +408,8 @@
           const fours = Number(bt.fours ?? bt['4s'] ?? 0);
           const sixes = Number(bt.sixes ?? bt['6s'] ?? 0);
           const howOut = String(bt.dismissal || bt.howOut || bt.status || '');
-          const isOut = Boolean(bt.out || bt.isOut || (howOut && !/not\s*out|batting|retired\s*hurt/i.test(howOut)));
+          const isRetired = Boolean(bt.retiredHurt || /retired/i.test(howOut));
+          const isOut = Boolean(!isRetired && (bt.out || bt.isOut || (howOut && !/not\s*out|batting/i.test(howOut))));
 
           if (balls === 0 && runs === 0 && !isOut) return;
           const p = getP(bt.name);
@@ -516,7 +516,12 @@
     if (activeFilter === 'month') {
       const now = new Date();
       return matches.filter(m => {
-        const d = new Date(m.date || m.createdAt || 0);
+        const raw = String(m.date || m.createdAt || '');
+        const ym = raw.match(/^(\d{4})-(\d{2})/);
+        if (ym) {
+          return Number(ym[1]) === now.getFullYear() && (Number(ym[2]) - 1) === now.getMonth();
+        }
+        const d = new Date(raw || 0);
         return d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
       });
     }
@@ -530,16 +535,16 @@
     <div class="tcps-header">
       <div class="tcps-title">🏆 TCP Stats & Awards</div>
       <div class="tcps-actions">
-        <button class="tcps-btn tcps-btn-green" id="tcps-share-wa">Share WA</button>
-        <button class="tcps-btn" id="tcps-refresh">↻</button>
-        <button class="tcps-close" id="tcps-close">✕</button>
+        <button type="button" class="tcps-btn tcps-btn-green" id="tcps-share-wa">Share WA</button>
+        <button type="button" class="tcps-btn" id="tcps-refresh">↻</button>
+        <button type="button" class="tcps-close" id="tcps-close">✕</button>
       </div>
     </div>
     <div class="tcps-toolbar">
-      <button class="tcps-tab active" data-tab="batting">🧡 Orange Cap</button>
-      <button class="tcps-tab" data-tab="bowling">💜 Purple Cap</button>
-      <button class="tcps-tab" data-tab="mvp">🏆 MVP Awards</button>
-      <button class="tcps-tab" data-tab="fielding">💥 Sixes & Field</button>
+      <button type="button" class="tcps-tab active" data-tab="batting">🧡 Orange Cap</button>
+      <button type="button" class="tcps-tab" data-tab="bowling">💜 Purple Cap</button>
+      <button type="button" class="tcps-tab" data-tab="mvp">🏆 MVP Awards</button>
+      <button type="button" class="tcps-tab" data-tab="fielding">💥 Sixes & Field</button>
     </div>
     <div class="tcps-filter-row">
       <span id="tcps-match-count">Loading matches...</span>
@@ -569,25 +574,27 @@
   // --- 6. Mount "🏆 Stats" inside the Top Navigation Bar ---
   function mountNavButton() {
     if (document.getElementById('tcp-stats-nav-btn')) return;
-    const buttons = Array.from(document.querySelectorAll('button'));
-    const historyBtn = buttons.find(b => /history/i.test(b.textContent) && !b.closest('#tcp-stats-overlay'));
-    const cardBtn = buttons.find(b => /\bcard\b/i.test(b.textContent) && !b.closest('#tcp-stats-overlay'));
-    const anchor = historyBtn || cardBtn;
+    const anchor = document.getElementById('nav-history') || document.getElementById('nav-scorecard');
     if (!anchor || !anchor.parentElement) return;
 
     const btn = document.createElement('button');
     btn.id = 'tcp-stats-nav-btn';
     btn.type = 'button';
-    btn.innerHTML = '🏆 Stats';
+    btn.textContent = '🏆 Stats';
     btn.onclick = openStats;
-
-    // Insert right after History (or Card)
     anchor.insertAdjacentElement('afterend', btn);
   }
 
   mountNavButton();
-  const observer = new MutationObserver(() => mountNavButton());
-  observer.observe(document.body, { childList: true, subtree: true });
+  (function hookStatsMount(tries) {
+    const b = getBridge();
+    if (b && typeof b.onRender === 'function') {
+      b.onRender(mountNavButton);
+      mountNavButton();
+    } else if (tries < 25) {
+      setTimeout(() => hookStatsMount(tries + 1), 200);
+    }
+  })(0);
 
   function openProfile(playerName) {
     const p = latestStats.players.find(x => x.name.toLowerCase() === playerName.toLowerCase());
@@ -596,10 +603,10 @@
     box.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;">
         <div>
-          <div style="font-size:18px;font-weight:800;">${p.name}</div>
+          <div style="font-size:18px;font-weight:800;">${esc(p.name)}</div>
           <div style="font-size:12px;color:#94a3b8;">TCP Career Profile • ${p.matchCount} Matches</div>
         </div>
-        <button class="tcps-close" id="tcps-prof-close">✕</button>
+        <button type="button" class="tcps-close" id="tcps-prof-close">✕</button>
       </div>
       <div style="margin-top:12px;font-size:11px;font-weight:700;color:#f97316;text-transform:uppercase;">Batting</div>
       <div class="tcps-stat-grid">
@@ -610,11 +617,11 @@
         <div class="tcps-stat-tile"><b>${p.fours} / ${p.sixes}</b><span>4s / 6s</span></div>
         <div class="tcps-stat-tile"><b>${p.thirties} / ${p.fifties}</b><span>30s / 50s</span></div>
       </div>
-      <div style="margin-top:8px;font-size:11px;font-weight:700;color:#a855f7;text-transform:uppercase;">Bowling & Awards</div>
+      <div style="margin-top:8px;font-size:11px;font-weight:700;color:#a855f7;text-transform:uppercase;">Bowling &amp; Awards</div>
       <div class="tcps-stat-grid">
         <div class="tcps-stat-tile"><b>${p.wickets}</b><span>Wickets</span></div>
-        <div class="tcps-stat-tile"><b>${p.bestFig}</b><span>Best Fig</span></div>
-        <div class="tcps-stat-tile"><b>${p.econ}</b><span>Economy</span></div>
+        <div class="tcps-stat-tile"><b>${esc(p.bestFig)}</b><span>Best Fig</span></div>
+        <div class="tcps-stat-tile"><b>${esc(p.econ)}</b><span>Economy</span></div>
         <div class="tcps-stat-tile"><b>${ballsToOvers(p.bowlBalls)}</b><span>Overs</span></div>
         <div class="tcps-stat-tile"><b>${p.catches}</b><span>Catches/RO</span></div>
         <div class="tcps-stat-tile"><b style="color:#eab308;">${p.mvps}</b><span>MVP Awards</span></div>
@@ -652,20 +659,20 @@
 
     let html = `
       <div class="tcps-caps">
-        <div class="tcps-cap-card orange" data-player="${orange ? orange.name : ''}">
+        <div class="tcps-cap-card orange" data-player="${orange ? esc(orange.name) : ''}">
           <div class="tcps-cap-label">🧡 Orange Cap</div>
-          <div class="tcps-cap-name">${orange ? orange.name : '-'}</div>
+          <div class="tcps-cap-name">${orange ? esc(orange.name) : '-'}</div>
           <div class="tcps-cap-val">${orange ? orange.runs + ' runs' : '-'}</div>
         </div>
-        <div class="tcps-cap-card purple" data-player="${purple ? purple.name : ''}">
+        <div class="tcps-cap-card purple" data-player="${purple ? esc(purple.name) : ''}">
           <div class="tcps-cap-label">💜 Purple Cap</div>
-          <div class="tcps-cap-name">${purple ? purple.name : '-'}</div>
+          <div class="tcps-cap-name">${purple ? esc(purple.name) : '-'}</div>
           <div class="tcps-cap-val">${purple ? purple.wickets + ' wkts' : '-'}</div>
         </div>
-        <div class="tcps-cap-card gold" data-player="${mvpTop ? mvpTop.name : ''}">
+        <div class="tcps-cap-card gold" data-player="${mvpTop ? esc(mvpTop.name) : ''}">
           <div class="tcps-cap-label">🏆 Top MVP</div>
-          <div class="tcps-cap-name">${mvpTop ? mvpTop.name : '-'}</div>
-          <div class="tcps-cap-val">${mvpTop ? mvpTop.mvps + ' awards' : '-'}</div>
+          <div class="tcps-cap-name">${mvpTop ? esc(mvpTop.name) : '-'}</div>
+          <div class="tcps-cap-val">${mvpTop ? mvpTop.mvps + (mvpTop.mvps === 1 ? ' award' : ' awards') : '-'}</div>
         </div>
       </div>
     `;
@@ -678,12 +685,12 @@
             <tbody>
               ${byRuns.map((p, i) => `
                 <tr>
-                  <td><span class="tcps-rank">${i + 1}</span><a class="tcps-player-link" data-player="${p.name}">${p.name}</a></td>
+                  <td><span class="tcps-rank">${i + 1}</span><a class="tcps-player-link" data-player="${esc(p.name)}">${esc(p.name)}</a></td>
                   <td>${p.innings}</td>
                   <td><b>${p.runs}</b></td>
                   <td>${p.hs}${p.hsNotOut ? '*' : ''}</td>
-                  <td>${p.avg}</td>
-                  <td>${p.sr}</td>
+                  <td>${esc(p.avg)}</td>
+                  <td>${esc(p.sr)}</td>
                   <td>${p.fours}/${p.sixes}</td>
                 </tr>
               `).join('')}
@@ -699,12 +706,12 @@
             <tbody>
               ${byWkts.map((p, i) => `
                 <tr>
-                  <td><span class="tcps-rank">${i + 1}</span><a class="tcps-player-link" data-player="${p.name}">${p.name}</a></td>
+                  <td><span class="tcps-rank">${i + 1}</span><a class="tcps-player-link" data-player="${esc(p.name)}">${esc(p.name)}</a></td>
                   <td>${ballsToOvers(p.bowlBalls)}</td>
                   <td><b>${p.wickets}</b></td>
                   <td>${p.bowlRuns}</td>
-                  <td>${p.bestFig}</td>
-                  <td>${p.econ}</td>
+                  <td>${esc(p.bestFig)}</td>
+                  <td>${esc(p.econ)}</td>
                 </tr>
               `).join('')}
             </tbody>
@@ -719,7 +726,7 @@
             <tbody>
               ${bySix.map((p, i) => `
                 <tr>
-                  <td><span class="tcps-rank">${i + 1}</span><a class="tcps-player-link" data-player="${p.name}">${p.name}</a></td>
+                  <td><span class="tcps-rank">${i + 1}</span><a class="tcps-player-link" data-player="${esc(p.name)}">${esc(p.name)}</a></td>
                   <td><b>${p.sixes}</b></td>
                   <td>${p.fours}</td>
                   <td>${p.catches}</td>
@@ -734,18 +741,18 @@
       html += matchAwards.map(a => `
         <div class="tcps-award-card">
           <div class="tcps-award-top">
-            <div class="tcps-award-match">${a.title}</div>
-            <div class="tcps-award-date">${a.date ? String(a.date).slice(0, 10) : ''}</div>
+            <div class="tcps-award-match">${esc(a.title)}</div>
+            <div class="tcps-award-date">${a.date ? esc(String(a.date).slice(0, 10)) : ''}</div>
           </div>
-          ${a.result ? `<div style="font-size:11px;color:#10b981;margin-top:2px;">${a.result}</div>` : ''}
-          <div class="tcps-award-winner" data-player="${a.mvpName}">
+          ${a.result ? `<div style="font-size:11px;color:#10b981;margin-top:2px;">${esc(a.result)}</div>` : ''}
+          <div class="tcps-award-winner" data-player="${esc(a.mvpName)}">
             <div>
               <div style="font-size:11px;color:#fde047;font-weight:700;">🏆 PLAYER OF THE MATCH</div>
-              <div style="font-size:14px;font-weight:800;">${a.mvpName}</div>
+              <div style="font-size:14px;font-weight:800;">${esc(a.mvpName)}</div>
             </div>
             <div style="text-align:right;">
               <div style="font-size:13px;font-weight:800;color:#fde047;">${a.mvpPts} pts</div>
-              <div style="font-size:11px;color:#cbd5e1;">${a.summary}</div>
+              <div style="font-size:11px;color:#cbd5e1;">${esc(a.summary)}</div>
             </div>
           </div>
         </div>
@@ -783,7 +790,7 @@
       `📲 Live Scores: ${window.location.href.split('?')[0]}`
     ];
 
-    window.open('https://wa.me/?text=' + encodeURIComponent(lines.join('\n')), '_blank');
+    window.open('https://wa.me/?text=' + encodeURIComponent(lines.join('\n')), '_blank', 'noopener');
   }
 
   // --- 7. Events ---

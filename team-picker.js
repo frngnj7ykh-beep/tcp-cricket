@@ -18,6 +18,30 @@
   let assignments = {}; // { "Player Name": "A" | "B" | "P" (Present/Unassigned) }
   let teamAName = 'Team A';
   let teamBName = 'Team B';
+  let bootAttempts = 0;
+  const MAX_BOOT_RETRIES = 25;
+
+  function esc(str) {
+    return String(str == null ? '' : str)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+
+  function getBridge() {
+    return window.__TCP_SYNC_BRIDGE__ || null;
+  }
+
+  function scrollTopSafe() {
+    try { window.scrollTo(0, 0); } catch (_) {}
+  }
+
+  function syncAdminFlag() {
+    const b = getBridge();
+    if (b && typeof b.getInfo === 'function') {
+      isAdminUser = Boolean(b.getInfo().isAdminUI);
+    }
+    return isAdminUser;
+  }
 
   const style = document.createElement('style');
   style.textContent = `
@@ -264,13 +288,13 @@
     listEl.innerHTML = filtered.map(name => {
       const st = assignments[name] || '';
       const badge = st === 'P' ? '<span style="font-size:10px;color:#fbbf24;">✓ Present</span>' : '';
-      const safe = name.replace(/"/g, '&quot;');
+      const safe = esc(name);
       return `
         <div class="tcppick-row ${st ? 'state-' + st : ''}" data-player="${safe}">
-          <div class="tcppick-name" data-act="toggle-P"><span>${name}</span> ${badge}</div>
+          <div class="tcppick-name" data-act="toggle-P"><span>${safe}</span> ${badge}</div>
           <div class="tcppick-pills">
-            <button type="button" class="tcppick-pill ${st === 'A' ? 'active-A' : ''}" data-act="set-A">${teamAName || 'Team A'}</button>
-            <button type="button" class="tcppick-pill ${st === 'B' ? 'active-B' : ''}" data-act="set-B">${teamBName || 'Team B'}</button>
+            <button type="button" class="tcppick-pill ${st === 'A' ? 'active-A' : ''}" data-act="set-A">${esc(teamAName || 'Team A')}</button>
+            <button type="button" class="tcppick-pill ${st === 'B' ? 'active-B' : ''}" data-act="set-B">${esc(teamBName || 'Team B')}</button>
             ${manageMode ? `<button type="button" class="tcppick-del" data-act="del">✕</button>` : ''}
           </div>
         </div>
@@ -280,15 +304,19 @@
   }
 
   async function loadIntoNewMatch() {
+    if (!syncAdminFlag()) return;
     const { teamA, teamB } = getSelectedLists();
     if (!teamA.length && !teamB.length) {
       alert('Assign at least a few players to Team A and Team B first.');
       return;
     }
 
-    let teams = [];
-    try { teams = JSON.parse(localStorage.getItem(TEAMS_KEY) || '[]'); } catch (_) {}
-    if (!Array.isArray(teams)) teams = [];
+    const b = getBridge();
+    let teams = (b && b.getTeams ? b.getTeams().slice() : []);
+    if (!teams.length) {
+      try { teams = JSON.parse(localStorage.getItem(TEAMS_KEY) || '[]'); } catch (_) {}
+      if (!Array.isArray(teams)) teams = [];
+    }
 
     const idA = 'tcp_picker_team_a';
     const idB = 'tcp_picker_team_b';
@@ -298,15 +326,11 @@
       { id: idB, name: teamBName || 'Team B', players: teamB }
     );
 
-    try { localStorage.setItem(TEAMS_KEY, JSON.stringify(teams)); } catch (_) {}
-    try {
-      if (window.firebase && firebase.apps && firebase.apps.length && firebase.firestore) {
-        await firebase.firestore().collection('tcp_cricket').doc('teams').set({
-          teams: teams,
-          updatedAt: Date.now()
-        });
-      }
-    } catch (_) {}
+    if (b && typeof b.applyExternalTeamsUpdate === 'function') {
+      await b.applyExternalTeamsUpdate(teams);
+    } else {
+      try { localStorage.setItem(TEAMS_KEY, JSON.stringify(teams)); } catch (_) {}
+    }
 
     closePickerTab();
     const setupTab = document.getElementById('nav-setup');
@@ -317,13 +341,14 @@
         if (sA) { sA.value = idA; sA.dispatchEvent(new Event('change', { bubbles: true })); }
         const sB = document.querySelector('select[data-setup-load-team="B"]');
         if (sB) { sB.value = idB; sB.dispatchEvent(new Event('change', { bubbles: true })); }
-      }, 250);
+      }, 120);
     }
   }
 
   function openPickerTab() {
     mountView();
     loadPool();
+    syncAdminFlag();
     isPickerOpen = true;
     const main = document.getElementById('app-main');
     if (main) main.style.display = 'none';
@@ -335,7 +360,7 @@
     const tabBtn = document.getElementById('nav-picker');
     if (tabBtn) tabBtn.classList.add('active');
     renderList();
-    window.scrollTo({ top: 0, behavior: 'instant' });
+    scrollTopSafe();
   }
 
   function closePickerTab() {
@@ -366,8 +391,10 @@
       const raw = (inp.value || '').split(/[,\n]+/).map(s => s.trim()).filter(Boolean);
       if (raw.length) {
         raw.forEach(n => {
-          if (!playerPool.some(p => p.toLowerCase() === n.toLowerCase())) playerPool.push(n);
-          assignments[n] = 'P';
+          const existing = playerPool.find(p => p.toLowerCase() === n.toLowerCase());
+          const key = existing || n;
+          if (!existing) playerPool.push(key);
+          assignments[key] = 'P';
         });
         inp.value = '';
         savePool();
@@ -427,7 +454,7 @@
       btn.type = 'button';
       btn.id = 'nav-picker';
       btn.className = 'nav-tab';
-      btn.innerHTML = '<span>👥 Picker</span>';
+      btn.textContent = '👥 Picker';
       btn.onclick = (e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -449,18 +476,23 @@
   }, true);
 
   function boot() {
-    if (window.firebase && firebase.apps && firebase.apps.length && firebase.auth) {
-      firebase.auth().onAuthStateChanged((user) => {
-        isAdminUser = Boolean(user && user.email);
+    const b = getBridge();
+    if (b && typeof b.onRender === 'function') {
+      syncAdminFlag();
+      b.onRender(() => {
+        syncAdminFlag();
+        injectPickerNav();
         if (isPickerOpen) updateSummary();
       });
-    } else {
-      setTimeout(boot, 500);
+      injectPickerNav();
+      return;
+    }
+    if (++bootAttempts < MAX_BOOT_RETRIES) {
+      setTimeout(boot, 200);
     }
   }
 
   loadPool();
-  boot();
   injectPickerNav();
-  new MutationObserver(injectPickerNav).observe(document.body, { childList: true, subtree: true });
+  boot();
 })();

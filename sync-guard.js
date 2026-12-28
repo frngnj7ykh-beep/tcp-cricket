@@ -231,6 +231,18 @@
     }
   });
 
+  // iOS Safari bfcache restore: re-sync live state when tab is restored from memory
+  window.addEventListener('pageshow', (e) => {
+    if (!e || !e.persisted) return;
+    const bridge = getBridge();
+    const info = getInfo();
+    if (isActiveAdmin(info) && !isLockHeldByOther()) {
+      if (bridge && typeof bridge.reconcile === 'function') bridge.reconcile();
+    } else if (info.mode === 'cloud' && bridge && typeof bridge.refreshViewer === 'function') {
+      bridge.refreshViewer();
+    }
+  });
+
   function attachLockListener() {
     if (lockUnsub) return;
     const ref = getLockRef();

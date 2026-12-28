@@ -243,12 +243,36 @@
     }
   }
 
-  // Synthesized realistic metallic coin ping & clink (works offline)
+  // Synthesized realistic metallic coin ping & clink (reuses single AudioContext for iOS safety)
+  let coinAudioCtx = null;
+  let coinTimers = [];
+  function clearCoinTimers() {
+    coinTimers.forEach(id => clearTimeout(id));
+    coinTimers = [];
+  }
+  function scrollTopSafe() {
+    try { window.scrollTo(0, 0); } catch (_) {}
+  }
+  function esc(str) {
+    return String(str == null ? '' : str)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+  function getBridge() {
+    return window.__TCP_SYNC_BRIDGE__ || null;
+  }
+
   function playCoinSound(type) {
     try {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (!AudioCtx) return;
-      const ctx = new AudioCtx();
+      if (!coinAudioCtx || coinAudioCtx.state === 'closed') {
+        coinAudioCtx = new AudioCtx();
+      }
+      if (coinAudioCtx.state === 'suspended') {
+        coinAudioCtx.resume().catch(() => {});
+      }
+      const ctx = coinAudioCtx;
       const now = ctx.currentTime;
       const freqs = type === 'launch' ? [2900, 4850, 7100] : [2100, 3600];
       const dur = type === 'launch' ? 0.55 : 0.18;
@@ -293,7 +317,7 @@
 
     function buildOpts(selectedId, isCustom) {
       let html = savedTeams.map(t =>
-        `<option value="${t.id}" ${!isCustom && t.id === selectedId ? 'selected' : ''}>${t.name}</option>`
+        `<option value="${esc(t.id)}" ${!isCustom && t.id === selectedId ? 'selected' : ''}>${esc(t.name)}</option>`
       ).join('');
       html += `<option value="__CUSTOM__" ${isCustom || !savedTeams.length ? 'selected' : ''}>✏️ Custom team...</option>`;
       return html;
@@ -356,6 +380,8 @@
     isTossOpen = true;
     const main = document.getElementById('app-main');
     if (main) main.style.display = 'none';
+    const pickerView = document.getElementById('tcppick-view');
+    if (pickerView) pickerView.classList.remove('open');
     view.classList.add('open');
 
     document.querySelectorAll('.nav-tab').forEach(t => t.classList.remove('active'));
@@ -363,10 +389,12 @@
     if (tabBtn) tabBtn.classList.add('active');
 
     populateTeamDropdowns();
-    window.scrollTo({ top: 0, behavior: 'instant' });
+    scrollTopSafe();
   }
 
   function closeTossTab() {
+    clearCoinTimers();
+    isFlipping = false;
     isTossOpen = false;
     view.classList.remove('open');
     const main = document.getElementById('app-main');
@@ -419,9 +447,9 @@
       resWrap.innerHTML = `
         <div class="tcptoss-result-card">
           <div>
-            <div style="font-size:11.5px;font-weight:800;color:#fde047;letter-spacing:0.06em;">IT'S ${lastOutcome.toUpperCase()}!</div>
-            <div style="font-size:17px;font-weight:900;color:#34d399;margin-top:2px;">🏆 ${winnerName} won the toss!</div>
-            <div style="font-size:12px;color:#cbd5e1;margin-top:3px;">What did ${winnerName} choose?</div>
+            <div style="font-size:11.5px;font-weight:800;color:#fde047;letter-spacing:0.06em;">IT'S ${esc(lastOutcome.toUpperCase())}!</div>
+            <div style="font-size:17px;font-weight:900;color:#34d399;margin-top:2px;">🏆 ${esc(winnerName)} won the toss!</div>
+            <div style="font-size:12px;color:#cbd5e1;margin-top:3px;">What did ${esc(winnerName)} choose?</div>
           </div>
           <div class="tcptoss-grid-2">
             <button type="button" class="tcptoss-act-btn tcptoss-bat" id="tcptoss-choose-bat">🏏 Bat First</button>
@@ -441,7 +469,7 @@
         <div class="tcptoss-result-card">
           <div>
             <div style="font-size:11.5px;font-weight:800;color:#fde047;letter-spacing:0.06em;">TOSS OFFICIAL</div>
-            <div style="font-size:16px;font-weight:900;color:#34d399;margin-top:2px;">🏆 ${winnerName} won the toss</div>
+            <div style="font-size:16px;font-weight:900;color:#34d399;margin-top:2px;">🏆 ${esc(winnerName)} won the toss</div>
             <div style="font-size:13px;font-weight:800;color:#f8fafc;margin-top:3px;">Elected to ${decLabel}</div>
           </div>
           ${isAdminVisible ? `<button type="button" class="tcptoss-act-btn tcptoss-bat" id="tcptoss-use-match">▶ Start New Match with This Toss</button>` : ''}
@@ -457,6 +485,7 @@
     }
 
     document.getElementById('tcptoss-again').onclick = () => {
+      clearCoinTimers();
       lastOutcome = null;
       lastWinnerSide = null;
       lastDecision = null;
@@ -516,6 +545,7 @@
     else if (btn.id === 'tcptoss-call-H') { calledFace = 'heads'; syncCallerButtons(); }
     else if (btn.id === 'tcptoss-call-T') { calledFace = 'tails'; syncCallerButtons(); }
     else if (btn.id === 'tcptoss-flip-btn') {
+      clearCoinTimers();
       isFlipping = true;
       lastDecision = null;
       btn.disabled = true;
@@ -524,7 +554,7 @@
 
       resetCoinVisual();
       playCoinSound('launch');
-      if (navigator.vibrate) navigator.vibrate(25);
+      try { if (navigator.vibrate) navigator.vibrate(25); } catch (_) {}
 
       let outcome = 'heads';
       if (window.crypto && crypto.getRandomValues) {
@@ -539,12 +569,12 @@
       document.getElementById('tcptoss-shadow').classList.add('flipping');
       document.getElementById('tcptoss-coin').classList.add(outcome === 'heads' ? 'flip-heads' : 'flip-tails');
 
-      setTimeout(() => {
+      coinTimers.push(setTimeout(() => {
         playCoinSound('land');
-        if (navigator.vibrate) navigator.vibrate([18, 40, 12]);
-      }, 1220);
+        try { if (navigator.vibrate) navigator.vibrate([18, 40, 12]); } catch (_) {}
+      }, 1220));
 
-      setTimeout(() => {
+      coinTimers.push(setTimeout(() => {
         isFlipping = false;
         lastOutcome = outcome;
         const callerWon = (outcome === calledFace);
@@ -552,7 +582,7 @@
         btn.style.display = 'none';
         resWrap.style.display = 'block';
         renderResultCard();
-      }, 1680);
+      }, 1680));
     }
   });
 
@@ -567,7 +597,7 @@
       btn.type = 'button';
       btn.id = 'nav-toss';
       btn.className = 'nav-tab';
-      btn.innerHTML = '<span>🪙 Toss</span>';
+      btn.textContent = '🪙 Toss';
       btn.onclick = (e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -583,7 +613,6 @@
     }
   }
 
-  // Close Toss tab whenever any other nav tab or brand logo is tapped
   document.addEventListener('click', (e) => {
     const navBtn = e.target.closest('.nav-tab, .brand-btn');
     if (!navBtn || navBtn.id === 'nav-toss') return;
@@ -592,5 +621,13 @@
 
   loadSavedTeams();
   injectTossNav();
-  new MutationObserver(injectTossNav).observe(document.body, { childList: true, subtree: true });
+  (function hookTossMount(tries) {
+    const b = getBridge();
+    if (b && typeof b.onRender === 'function') {
+      b.onRender(injectTossNav);
+      injectTossNav();
+    } else if (tries < 25) {
+      setTimeout(() => hookTossMount(tries + 1), 200);
+    }
+  })(0);
 })();
