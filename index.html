@@ -94,11 +94,13 @@
     .brand-top-row { display: flex; align-items: center; gap: 6px; }
     .brand-title { font-weight: 900; font-size: 15px; letter-spacing: 0.02em; line-height: 1.05; color: var(--emerald-bright); }
     .brand-sub { font-size: 10px; font-weight: 700; color: var(--text-sec); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
-    .sync-pill { display: inline-flex; align-items: center; gap: 4px; font-size: 9.5px; font-weight: 800; padding: 2px 7px; border-radius: 999px; flex-shrink: 0; }
+    .sync-pill { display: inline-flex; align-items: center; gap: 4px; font-size: 9.5px; font-weight: 800; padding: 2px 7px; border-radius: 999px; flex-shrink: 0; cursor: pointer; }
+    .sync-pill::after { content: "↻"; font-size: 10px; opacity: 0.8; margin-left: 1px; }
     .sync-cloud { color: var(--emerald-bright); background: var(--emerald-bg); border: 1px solid var(--emerald-border); }
+    .sync-saved { color: #6ee7b7; background: rgba(16, 185, 129, 0.22); border: 1px solid #10b981; }
     .sync-working { color: var(--amber-bright); background: var(--amber-bg); border: 1px solid var(--amber-border); }
     .sync-local { color: var(--sky); background: var(--sky-bg); border: 1px solid var(--sky-border); }
-    .sync-dot { width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
+    .sync-dot { width: 5px; height: 5px; border-radius: 50%; background: currentColor; flex-shrink: 0; }
     .auth-pill-btn {
       display: inline-flex; align-items: center; gap: 5px;
       padding: 6px 11px; border-radius: 10px; font-size: 11px; font-weight: 800;
@@ -306,6 +308,19 @@
     .pill-six { background: #7c3aed; color: #ffffff; }
     .pill-wicket { background: var(--rose); color: #ffffff; }
     .pill-extra { background: var(--amber-bg); color: var(--amber-bright); border: 1px solid var(--amber-border); }
+    .last-over-strip {
+      justify-content: space-between;
+      padding: 8px 14px;
+      background: rgba(15, 23, 42, 0.55);
+      border-top: 1px solid rgba(51, 65, 85, 0.55);
+    }
+    .last-over-left { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
+    .last-over-strip .ball-pill { min-width: 23px; height: 23px; padding: 0 6px; font-size: 10.5px; }
+    .over-total-pill {
+      font-size: 10.5px; font-weight: 900; color: var(--emerald-bright);
+      background: var(--emerald-bg); border: 1px solid var(--emerald-border);
+      padding: 2px 8px; border-radius: 999px; white-space: nowrap; flex-shrink: 0;
+    }
 
     /* ================= KEYPAD & CONTROLS ================= */
     .keypad-card {
@@ -801,6 +816,59 @@
       }
 
       /* ======================== STORAGE & FIREBASE SYNC ======================== */
+      var syncMeta = {
+        dirty: false,
+        saving: false,
+        queued: false,
+        saveSeq: 0,
+        lastLocalUpdatedAt: 0,
+        failsafeTimer: null,
+        savedTimer: null
+      };
+
+      function clearSyncTimers() {
+        clearTimeout(syncMeta.failsafeTimer);
+        clearTimeout(syncMeta.savedTimer);
+        syncMeta.failsafeTimer = null;
+        syncMeta.savedTimer = null;
+      }
+
+      function setSyncState(phase) {
+        clearSyncTimers();
+        state.syncState = phase;
+        updateHeader();
+        if (phase === 'saving' || phase === 'syncing') {
+          syncMeta.failsafeTimer = setTimeout(function () {
+            syncMeta.failsafeTimer = null;
+            syncMeta.saving = false;
+            state.syncState = state.mode === 'cloud' ? 'cloud' : 'local';
+            updateHeader();
+          }, 4000);
+        } else if (phase === 'saved') {
+          syncMeta.savedTimer = setTimeout(function () {
+            syncMeta.savedTimer = null;
+            state.syncState = state.mode === 'cloud' ? 'cloud' : 'local';
+            updateHeader();
+          }, 1500);
+        }
+      }
+
+      function getProgressInfo(obj) {
+        if (!obj || !Array.isArray(obj.matches) || !obj.matches.length) {
+          return { updatedAt: (obj && Number(obj.updatedAt)) || 0, balls: 0, matchId: null };
+        }
+        var m = null;
+        for (var i = 0; i < obj.matches.length; i++) {
+          if (obj.matches[i].id === obj.activeMatchId) { m = obj.matches[i]; break; }
+        }
+        if (!m) m = obj.matches[0];
+        var innIdx = m.currentInnings || 0;
+        var inn = (m.innings && m.innings[innIdx]) || {};
+        var balls = innIdx * 1000 + (Number(inn.balls) || 0);
+        var updatedAt = Math.max(Number(m.updatedAt) || 0, Number(obj.updatedAt) || 0);
+        return { updatedAt: updatedAt, balls: balls, matchId: m.id || null };
+      }
+
       function loadLocal() {
         try {
           var raw = localStorage.getItem(LOCAL_STATE_KEY) || localStorage.getItem('tcp_cricket_matches');
@@ -811,6 +879,7 @@
             } else if (parsed && Array.isArray(parsed.matches)) {
               state.matches = parsed.matches.map(normalizeMatch);
               if (parsed.activeMatchId) state.activeMatchId = parsed.activeMatchId;
+              syncMeta.lastLocalUpdatedAt = getProgressInfo(parsed).updatedAt;
             }
           }
           var rawTeams = localStorage.getItem(LOCAL_TEAMS_KEY);
@@ -820,13 +889,21 @@
           }
         } catch (e) {}
         sortMatches();
+        if (!syncMeta.lastLocalUpdatedAt) {
+          syncMeta.lastLocalUpdatedAt = getProgressInfo({
+            matches: state.matches,
+            activeMatchId: state.activeMatchId
+          }).updatedAt;
+        }
       }
 
-      function saveLocalState() {
+      function saveLocalState(explicitUpdatedAt) {
+        var ts = typeof explicitUpdatedAt === 'number' ? explicitUpdatedAt : (syncMeta.lastLocalUpdatedAt || Date.now());
         try {
           localStorage.setItem(LOCAL_STATE_KEY, JSON.stringify({
             matches: state.matches,
-            activeMatchId: state.activeMatchId
+            activeMatchId: state.activeMatchId,
+            updatedAt: ts
           }));
         } catch (e) {}
       }
@@ -837,31 +914,142 @@
         } catch (e) {}
       }
 
-      async function persistState() {
-        var active = getActiveMatch();
-        if (active) active.updatedAt = Date.now();
+      function isLockedByOtherDevice() {
+        return !!(window.TCPSyncGuard && typeof window.TCPSyncGuard.isLockedByOther === 'function' && window.TCPSyncGuard.isLockedByOther());
+      }
+
+      async function flushStateToCloud() {
+        if (state.mode !== 'cloud' || !fb.enabled || !fb.db) return;
+        if (!hasRealAdminRights()) return;
+        if (isLockedByOtherDevice()) return;
+        if (syncMeta.saving) {
+          syncMeta.queued = true;
+          return;
+        }
+        syncMeta.saving = true;
+        syncMeta.queued = false;
+        var seq = ++syncMeta.saveSeq;
+        var writeAt = syncMeta.lastLocalUpdatedAt || Date.now();
+        syncMeta.lastLocalUpdatedAt = writeAt;
+        setSyncState('saving');
+        try {
+          await fb.db.collection('tcp_cricket').doc('state').set({
+            matches: state.matches,
+            activeMatchId: state.activeMatchId,
+            updatedAt: writeAt
+          });
+          if (seq === syncMeta.saveSeq) {
+            syncMeta.saving = false;
+            if (syncMeta.queued) {
+              syncMeta.queued = false;
+              await flushStateToCloud();
+              return;
+            }
+            syncMeta.dirty = false;
+            setSyncState('saved');
+          }
+        } catch (err) {
+          if (seq === syncMeta.saveSeq) {
+            syncMeta.saving = false;
+          }
+          setSyncState('cloud');
+          showToast('Cloud sync failed: ' + (err.message || 'Check Firestore rules'), true);
+        }
+      }
+
+      function applyRemoteState(d, shouldRender) {
+        if (!d) return;
+        if (Array.isArray(d.matches)) {
+          state.matches = d.matches.map(normalizeMatch);
+        }
+        if (d.activeMatchId) state.activeMatchId = d.activeMatchId;
         sortMatches();
-        saveLocalState();
+        var cldInfo = getProgressInfo(d);
+        syncMeta.lastLocalUpdatedAt = cldInfo.updatedAt;
+        syncMeta.dirty = false;
+        saveLocalState(cldInfo.updatedAt);
+        if (shouldRender) render();
+      }
+
+      async function reconcileCloudState() {
+        if (state.mode !== 'cloud' || !fb.enabled || !fb.db) return;
+        if (!hasRealAdminRights() || isLockedByOtherDevice()) return;
+        try {
+          var snap = await fb.db.collection('tcp_cricket').doc('state').get();
+          var locInfo = getProgressInfo({
+            matches: state.matches,
+            activeMatchId: state.activeMatchId,
+            updatedAt: syncMeta.lastLocalUpdatedAt
+          });
+          if (!snap.exists) {
+            if (syncMeta.dirty) await flushStateToCloud();
+            else if (state.syncState !== 'saving' && state.syncState !== 'saved') setSyncState('cloud');
+            return;
+          }
+          var cloud = snap.data() || {};
+          var cldInfo = getProgressInfo(cloud);
+          var isRecent = locInfo.updatedAt > 0 && (Date.now() - locInfo.updatedAt) < 2 * 60 * 60 * 1000;
+          var localIsAhead =
+            syncMeta.dirty && locInfo.updatedAt >= cldInfo.updatedAt ||
+            (locInfo.matchId &&
+              locInfo.matchId === cldInfo.matchId &&
+              isRecent &&
+              (locInfo.updatedAt > cldInfo.updatedAt || (locInfo.updatedAt === cldInfo.updatedAt && locInfo.balls > cldInfo.balls)));
+
+          if (localIsAhead) {
+            syncMeta.dirty = true;
+            await flushStateToCloud();
+          } else if (cldInfo.updatedAt > locInfo.updatedAt) {
+            applyRemoteState(cloud, true);
+            if (state.syncState !== 'saving' && state.syncState !== 'saved') setSyncState('cloud');
+          } else if (state.syncState !== 'saving' && state.syncState !== 'saved') {
+            setSyncState('cloud');
+          }
+        } catch (err) {
+          if (state.syncState !== 'saving' && state.syncState !== 'saved') setSyncState('cloud');
+        }
+      }
+
+      async function refreshViewerCloudState() {
+        if (state.mode !== 'cloud' || !fb.enabled || !fb.db) return;
+        try {
+          var snap = await fb.db.collection('tcp_cricket').doc('state').get();
+          if (snap.exists) {
+            var cloud = snap.data() || {};
+            var locInfo = getProgressInfo({
+              matches: state.matches,
+              activeMatchId: state.activeMatchId,
+              updatedAt: syncMeta.lastLocalUpdatedAt
+            });
+            var cldInfo = getProgressInfo(cloud);
+            if (cldInfo.updatedAt >= locInfo.updatedAt) {
+              applyRemoteState(cloud, true);
+            }
+          }
+          if (state.syncState !== 'saving' && state.syncState !== 'saved') setSyncState('cloud');
+        } catch (err) {
+          if (state.syncState !== 'saving' && state.syncState !== 'saved') setSyncState('cloud');
+        }
+      }
+
+      async function persistState() {
+        var now = Date.now();
+        var active = getActiveMatch();
+        if (active) active.updatedAt = now;
+        syncMeta.lastLocalUpdatedAt = now;
+        syncMeta.dirty = true;
+        sortMatches();
+        saveLocalState(now);
         if (state.mode === 'cloud' && fb.enabled && fb.db) {
           if (!hasRealAdminRights()) {
             showToast('Admin login required to save changes', true);
             return;
           }
-          try {
-            state.syncState = 'syncing';
-            updateHeader();
-            await fb.db.collection('tcp_cricket').doc('state').set({
-              matches: state.matches,
-              activeMatchId: state.activeMatchId,
-              updatedAt: Date.now()
-            });
-            state.syncState = 'cloud';
-            updateHeader();
-          } catch (err) {
-            state.syncState = 'cloud';
-            updateHeader();
-            showToast('Cloud sync failed: ' + (err.message || 'Check Firestore rules'), true);
+          if (isLockedByOtherDevice()) {
+            showToast('Another admin is scoring live — tap Take Over first', true);
+            return;
           }
+          await flushStateToCloud();
         }
       }
 
@@ -870,17 +1058,14 @@
         if (state.mode === 'cloud' && fb.enabled && fb.db) {
           if (!hasRealAdminRights()) return;
           try {
-            state.syncState = 'syncing';
-            updateHeader();
+            setSyncState('saving');
             await fb.db.collection('tcp_cricket').doc('teams').set({
               teams: state.teams,
               updatedAt: Date.now()
             });
-            state.syncState = 'cloud';
-            updateHeader();
+            setSyncState('saved');
           } catch (err) {
-            state.syncState = 'cloud';
-            updateHeader();
+            setSyncState('cloud');
             showToast('Teams cloud sync failed: ' + (err.message || ''), true);
           }
         }
@@ -889,8 +1074,7 @@
       async function saveAdminsCloud(primaryAdmin, adminsList) {
         if (!fb.enabled || !fb.db) return;
         try {
-          state.syncState = 'syncing';
-          updateHeader();
+          setSyncState('saving');
           await fb.db.collection('tcp_cricket').doc('admins').set({
             primaryAdmin: primaryAdmin,
             admins: adminsList,
@@ -902,25 +1086,45 @@
             admins: adminsList,
             updatedAt: Date.now()
           }).catch(function () {});
-          state.syncState = 'cloud';
-          updateHeader();
+          setSyncState('saved');
         } catch (err) {
-          state.syncState = 'cloud';
-          updateHeader();
+          setSyncState('cloud');
           showToast('Admin save failed: ' + (err.message || ''), true);
+        }
+      }
+
+      window.__TCP_SYNC_BRIDGE__ = {
+        getInfo: function () {
+          return {
+            mode: state.mode,
+            enabled: fb.enabled,
+            user: state.user,
+            isAdmin: hasRealAdminRights(),
+            db: fb.db,
+            auth: fb.auth
+          };
+        },
+        hasUnsavedChanges: function () { return syncMeta.dirty; },
+        flush: function () { return flushStateToCloud(); },
+        reconcile: function () { return reconcileCloudState(); },
+        refreshViewer: function () { return refreshViewerCloudState(); },
+        setPill: function (phase) { setSyncState(phase); }
+      };
+
+      function notifySyncGuard() {
+        if (window.TCPSyncGuard && typeof window.TCPSyncGuard.onStateChange === 'function') {
+          window.TCPSyncGuard.onStateChange();
         }
       }
 
       function initFirebaseAsync() {
         if (typeof firebase === 'undefined') {
           state.mode = 'local';
-          state.syncState = 'local';
-          updateHeader();
+          setSyncState('local');
           return;
         }
         try {
-          state.syncState = 'syncing';
-          updateHeader();
+          setSyncState('syncing');
           fb.app = firebase.apps.length ? firebase.app() : firebase.initializeApp(FIREBASE_CONFIG);
           fb.auth = firebase.auth();
           fb.db = firebase.firestore();
@@ -934,6 +1138,7 @@
             if (!isAdmin() && ['setup', 'teams', 'admins'].indexOf(state.currentTab) >= 0) {
               state.currentTab = 'live';
             }
+            notifySyncGuard();
             render();
           });
 
@@ -946,6 +1151,7 @@
                 state.admins = Array.isArray(d.admins)
                   ? d.admins.map(function (e) { return String(e).trim().toLowerCase(); }).filter(Boolean)
                   : [];
+                notifySyncGuard();
                 render();
               } else {
                 fb.db.collection('tcp_config').doc('admins').get().then(function (oldSnap) {
@@ -955,6 +1161,7 @@
                     state.admins = Array.isArray(od.admins)
                       ? od.admins.map(function (e) { return String(e).trim().toLowerCase(); }).filter(Boolean)
                       : [];
+                    notifySyncGuard();
                     render();
                   }
                 }).catch(function () {});
@@ -966,6 +1173,7 @@
           // 2. Teams Listener (tcp_cricket/teams)
           fb.db.collection('tcp_cricket').doc('teams').onSnapshot(
             function (snap) {
+              if (snap.metadata && snap.metadata.hasPendingWrites) return;
               if (snap.exists) {
                 var d = snap.data() || {};
                 if (Array.isArray(d.teams)) {
@@ -981,27 +1189,40 @@
           // 3. Matches State Listener (tcp_cricket/state)
           fb.db.collection('tcp_cricket').doc('state').onSnapshot(
             function (snap) {
+              // Ignore our own pending local write echoing back from Firestore cache
+              if (snap.metadata && snap.metadata.hasPendingWrites) {
+                return;
+              }
               if (snap.exists) {
                 var d = snap.data() || {};
-                if (Array.isArray(d.matches)) {
-                  state.matches = d.matches.map(normalizeMatch);
+                var cldInfo = getProgressInfo(d);
+                var locInfo = getProgressInfo({
+                  matches: state.matches,
+                  activeMatchId: state.activeMatchId,
+                  updatedAt: syncMeta.lastLocalUpdatedAt
+                });
+                // Rollback shield: ignore stale snapshot while unsaved local balls are pending
+                if (hasRealAdminRights() && (syncMeta.dirty || syncMeta.saving) && locInfo.updatedAt >= cldInfo.updatedAt) {
+                  return;
                 }
-                if (d.activeMatchId) state.activeMatchId = d.activeMatchId;
-                sortMatches();
-                saveLocalState();
+                applyRemoteState(d, false);
               }
-              state.syncState = 'cloud';
+              if (state.syncState !== 'saving' && state.syncState !== 'saved') {
+                setSyncState('cloud');
+              }
               render();
             },
             function () {
               state.mode = 'local';
-              state.syncState = 'local';
+              setSyncState('local');
               render();
             }
           );
+
+          notifySyncGuard();
         } catch (err) {
           state.mode = 'local';
-          state.syncState = 'local';
+          setSyncState('local');
           render();
         }
       }
@@ -1558,7 +1779,13 @@
         var pill = document.getElementById('sync-status-pill');
         var pillText = document.getElementById('sync-status-text');
         if (pill && pillText) {
-          if (state.syncState === 'cloud') {
+          if (state.syncState === 'saved') {
+            pill.className = 'sync-pill sync-saved';
+            pillText.textContent = 'Saved ✓';
+          } else if (state.syncState === 'saving') {
+            pill.className = 'sync-pill sync-working';
+            pillText.textContent = 'Saving...';
+          } else if (state.syncState === 'cloud') {
             pill.className = 'sync-pill sync-cloud';
             pillText.textContent = 'Live Cloud';
           } else if (state.syncState === 'syncing') {
@@ -1849,6 +2076,22 @@
                     : '<span class="text-xs muted">Waiting for ball...</span>') +
                 '</div>' +
               '</div>' +
+              (function () {
+                var lastOv = Array.isArray(inn.oversLog) && inn.oversLog.length ? inn.oversLog[0] : null;
+                if (!lastOv || !Array.isArray(lastOv.balls) || !lastOv.balls.length) return '';
+                var loRuns = typeof lastOv.runs === 'number' ? lastOv.runs : (Number(lastOv.runs) || 0);
+                return (
+                  '<div class="over-strip last-over-strip" id="last-over-strip">' +
+                    '<div class="last-over-left">' +
+                      '<span class="over-strip-label">Last Over' + (lastOv.over ? ' (Ov ' + esc(lastOv.over) + ')' : '') + '</span>' +
+                      '<div class="ball-pills">' +
+                        lastOv.balls.map(function (b) { return '<span class="ball-pill ' + pillClass(String(b)) + '">' + esc(b) + '</span>'; }).join('') +
+                      '</div>' +
+                    '</div>' +
+                    '<span class="over-total-pill">' + loRuns + (loRuns === 1 ? ' run' : ' runs') + '</span>' +
+                  '</div>'
+                );
+              })() +
             '</div>' +
             keypadHtml +
             adminControlsHtml +
@@ -3440,7 +3683,7 @@
 <script>
   (function () {
     var v = Date.now();
-    ['stats.js', 'roles.js', 'players-roles.js', 'sync-guard.js', 'batter-fix.js', 'toss.js', 'team-picker.js', 'last-over.js'].forEach(function (file) {
+    ['stats.js', 'roles.js', 'players-roles.js', 'sync-guard.js', 'batter-fix.js', 'toss.js', 'team-picker.js'].forEach(function (file) {
       var s = document.createElement('script');
       s.src = file + '?v=' + v;
       document.body.appendChild(s);

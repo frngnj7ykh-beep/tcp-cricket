@@ -1,38 +1,36 @@
 /* =========================================================
    TCP Cricket — Sync Guard, 1-Scorer Lock & Rollback Shield
-   (Zero MutationObserver — cannot freeze the page)
+   (Zero MutationObserver, zero setItem monkey-patching,
+    zero duplicate writes — works with native sync bridge)
    ========================================================= */
 (function () {
   if (window.__TCP_SYNC_GUARD_LOADED__) return;
   window.__TCP_SYNC_GUARD_LOADED__ = true;
 
-  const STATE_KEY = 'tcp_cricket_state_v3';
   const DEVICE_KEY = 'tcp_sync_device_id_v1';
   const LOCK_TIMEOUT_MS = 10 * 60 * 1000; // 10 minutes
+  const LOCK_HEARTBEAT_MS = 30 * 1000; // Throttle lock writes to once per 30s
+  const MAX_BOOT_RETRIES = 25; // ~10s max retry window if offline
 
-  let deviceId = localStorage.getItem(DEVICE_KEY);
-  if (!deviceId) {
+  let deviceId = '';
+  try {
+    deviceId = localStorage.getItem(DEVICE_KEY) || '';
+    if (!deviceId) {
+      deviceId = 'dev_' + Math.random().toString(36).slice(2, 10) + '_' + Date.now();
+      localStorage.setItem(DEVICE_KEY, deviceId);
+    }
+  } catch (_) {
     deviceId = 'dev_' + Math.random().toString(36).slice(2, 10) + '_' + Date.now();
-    try { localStorage.setItem(DEVICE_KEY, deviceId); } catch (_) {}
   }
 
-  let currentUser = null;
   let lockData = null;
+  let lastLockWriteAt = 0;
   let hiddenAt = 0;
-  let hasUnsavedChanges = false;
-  let isSaving = false;
-  let saveTimer = null;
-  let pillResetTimer = null;
-  let lastSavedFingerprint = '';
+  let lockUnsub = null;
+  let bootAttempts = 0;
+  let fallbackResetTimer = null;
 
-  function getFingerprint(rawStr) {
-    if (!rawStr) return '';
-    return String(rawStr).replace(/"updatedAt":\s*\d+/g, '"updatedAt":0');
-  }
-
-  try { lastSavedFingerprint = getFingerprint(localStorage.getItem(STATE_KEY) || ''); } catch (_) {}
-
-  // --- 1. Styles & Admin Lock Banner ---
+  // --- 1. Styles & Admin Lock Banner (pure CSS class toggle on <body>) ---
   const style = document.createElement('style');
   style.textContent = `
     #tcpsg-bar {
@@ -53,10 +51,6 @@
       padding: 6px 10px; font-size: 12px; font-weight: 800; cursor: pointer;
       white-space: nowrap; flex-shrink: 0;
     }
-    #sync-status-pill { cursor: pointer; font-size: 11.5px; }
-    #sync-status-pill::after { content: " ↻"; font-size: 12px; opacity: 0.9; }
-    #sync-status-pill.tcpsg-saving { border-color: #f59e0b !important; color: #fde68a !important; }
-    #sync-status-pill.tcpsg-saved { border-color: #10b981 !important; color: #6ee7b7 !important; }
   `;
   document.head.appendChild(style);
 
@@ -65,65 +59,61 @@
   bar.innerHTML = `<span id="tcpsg-msg">🔒 Another admin is scoring live (locked to prevent overwrite)</span><button type="button" id="tcpsg-takeover">Take Over</button>`;
   document.body.prepend(bar);
 
-  document.addEventListener('click', (e) => {
-    if (e.target.closest('#sync-status-pill')) {
-      if (hasUnsavedChanges) {
-        flushLocalToCloud(true).finally(() => window.location.reload());
-      } else {
-        window.location.reload();
-      }
-    }
-  });
+  function getBridge() {
+    return window.__TCP_SYNC_BRIDGE__ || null;
+  }
 
-  function setPillStatus(mode) {
+  function getInfo() {
+    const bridge = getBridge();
+    if (bridge && typeof bridge.getInfo === 'function') return bridge.getInfo();
+    return { mode: 'local', enabled: false, user: null, isAdmin: false, db: null, auth: null };
+  }
+
+  function setPillSafe(phase) {
+    const bridge = getBridge();
+    if (bridge && typeof bridge.setPill === 'function') {
+      bridge.setPill(phase);
+      return;
+    }
+    // Fallback only if main bridge isn't initialized yet — never wipe child spans
     const pill = document.getElementById('sync-status-pill');
-    if (!pill) return;
-    clearTimeout(pillResetTimer);
-    pill.classList.remove('tcpsg-saving', 'tcpsg-saved');
-    if (mode === 'saving') {
-      pill.classList.add('tcpsg-saving');
-      pill.textContent = '• Saving...';
-      pillResetTimer = setTimeout(() => {
-        isSaving = false;
-        pill.classList.remove('tcpsg-saving', 'tcpsg-saved');
-        pill.textContent = '• Live Cloud';
+    const pillText = document.getElementById('sync-status-text');
+    if (!pill || !pillText) return;
+    clearTimeout(fallbackResetTimer);
+    if (phase === 'saving') {
+      pill.className = 'sync-pill sync-working';
+      pillText.textContent = 'Saving...';
+      fallbackResetTimer = setTimeout(() => {
+        pill.className = 'sync-pill sync-cloud';
+        pillText.textContent = 'Live Cloud';
       }, 4000);
-    } else if (mode === 'saved') {
-      pill.classList.add('tcpsg-saved');
-      pill.textContent = '• Saved ✓';
-      pillResetTimer = setTimeout(() => {
-        pill.classList.remove('tcpsg-saved');
-        pill.textContent = '• Live Cloud';
+    } else if (phase === 'saved') {
+      pill.className = 'sync-pill sync-saved';
+      pillText.textContent = 'Saved ✓';
+      fallbackResetTimer = setTimeout(() => {
+        pill.className = 'sync-pill sync-cloud';
+        pillText.textContent = 'Live Cloud';
       }, 1500);
-    } else {
-      pill.textContent = '• Live Cloud';
+    } else if (phase === 'cloud') {
+      pill.className = 'sync-pill sync-cloud';
+      pillText.textContent = 'Live Cloud';
     }
   }
 
   function getLockRef() {
-    return firebase.firestore().collection('tcp_cricket').doc('admin_lock');
+    const info = getInfo();
+    if (!info.db) return null;
+    return info.db.collection('tcp_cricket').doc('admin_lock');
   }
 
-  function getStateRef() {
-    return firebase.firestore().collection('tcp_cricket').doc('state');
-  }
-
-  function readLocalState() {
-    try { return JSON.parse(localStorage.getItem(STATE_KEY) || 'null'); } catch (_) { return null; }
-  }
-
-  function getMatchProgressScore(stateObj) {
-    if (!stateObj || !Array.isArray(stateObj.matches)) return { updatedAt: 0, balls: 0, runs: 0 };
-    const m = stateObj.matches.find(x => x.id === stateObj.activeMatchId) || stateObj.matches[0];
-    if (!m) return { updatedAt: stateObj.updatedAt || 0, balls: 0, runs: 0 };
-    const inn = (m.innings && m.innings[m.currentInnings]) || {};
-    const balls = (m.currentInnings || 0) * 1000 + (inn.balls || inn.legalBalls || 0);
-    const runs = inn.runs || 0;
-    return { updatedAt: m.updatedAt || stateObj.updatedAt || 0, balls, runs, matchId: m.id };
+  function isActiveAdmin(info) {
+    const cur = info || getInfo();
+    return !!(cur.mode === 'cloud' && cur.enabled && cur.user && cur.user.email && cur.isAdmin);
   }
 
   function isLockHeldByOther() {
-    if (!currentUser || !lockData || !lockData.deviceId) return false;
+    if (!isActiveAdmin()) return false;
+    if (!lockData || !lockData.deviceId) return false;
     if (lockData.deviceId === deviceId) return false;
     return (Date.now() - (lockData.updatedAt || 0)) < LOCK_TIMEOUT_MS;
   }
@@ -139,152 +129,130 @@
     }
   }
 
-  async function claimLock() {
-    if (!currentUser || !window.firebase || !firebase.firestore) return;
+  async function claimLock(force) {
+    const info = getInfo();
+    if (!isActiveAdmin(info)) return;
+    const ref = getLockRef();
+    if (!ref) return;
+
+    const now = Date.now();
+    const alreadyOwned = lockData && lockData.deviceId === deviceId;
+    if (!force && alreadyOwned && (now - lastLockWriteAt) < LOCK_HEARTBEAT_MS) {
+      return;
+    }
+
     const payload = {
       deviceId: deviceId,
-      email: currentUser.email || '',
-      userName: currentUser.displayName || (currentUser.email ? currentUser.email.split('@')[0] : 'Admin'),
-      updatedAt: Date.now()
+      email: info.user.email || '',
+      userName: info.user.displayName || (info.user.email ? info.user.email.split('@')[0] : 'Admin'),
+      updatedAt: now
     };
     lockData = payload;
+    lastLockWriteAt = now;
     applyLockUI();
-    try { await getLockRef().set(payload); } catch (_) {}
+    try { await ref.set(payload); } catch (_) {}
   }
 
-  document.getElementById('tcpsg-takeover').onclick = () => {
-    claimLock();
-  };
-
-  // --- 2. Auto-Save & Rollback Shield ---
-  async function flushLocalToCloud(force) {
-    if (!currentUser || isLockHeldByOther() || isSaving) return;
-    if (!force && !hasUnsavedChanges) return;
-    const local = readLocalState();
-    if (!local || !Array.isArray(local.matches)) return;
-
-    isSaving = true;
-    const now = Date.now();
-    const active = local.matches.find(m => m.id === local.activeMatchId) || local.matches[0];
-    if (active) active.updatedAt = now;
-    local.updatedAt = now;
-
-    const serialized = JSON.stringify(local);
-    lastSavedFingerprint = getFingerprint(serialized);
-    try { origSetItem.call(localStorage, STATE_KEY, serialized); } catch (_) {}
-
-    setPillStatus('saving');
-    try {
-      await getStateRef().set({
-        matches: local.matches,
-        activeMatchId: local.activeMatchId || null,
-        updatedAt: now
-      });
-      hasUnsavedChanges = false;
-      setPillStatus('saved');
-    } catch (_) {
-      setPillStatus('idle');
-    } finally {
-      isSaving = false;
-    }
-  }
-
-  async function reconcileLocalVsCloud() {
-    if (!currentUser || isLockHeldByOther() || !window.firebase || !firebase.firestore) return;
-    const local = readLocalState();
-    if (!local || !Array.isArray(local.matches) || !local.matches.length) return;
-
-    try {
-      const snap = await getStateRef().get();
-      if (!snap.exists) return;
-      const cloud = snap.data() || {};
-      const locInfo = getMatchProgressScore(local);
-      const cldInfo = getMatchProgressScore(cloud);
-
-      const isRecent = (Date.now() - locInfo.updatedAt) < 2 * 60 * 60 * 1000;
-      const localIsAhead =
-        locInfo.matchId &&
-        locInfo.matchId === cldInfo.matchId &&
-        isRecent &&
-        (locInfo.updatedAt > cldInfo.updatedAt || locInfo.balls > cldInfo.balls);
-
-      if (localIsAhead) {
-        hasUnsavedChanges = true;
-        await flushLocalToCloud(true);
-      } else {
-        lastSavedFingerprint = getFingerprint(JSON.stringify(local));
-        setPillStatus('idle');
+  // Expose tiny API used directly by index.html (no MutationObserver needed)
+  window.TCPSyncGuard = {
+    isLockedByOther: isLockHeldByOther,
+    onStateChange: function () {
+      attachLockListener();
+      applyLockUI();
+      const info = getInfo();
+      if (isActiveAdmin(info) && !isLockHeldByOther()) {
+        const bridge = getBridge();
+        if (bridge && typeof bridge.reconcile === 'function') {
+          bridge.reconcile();
+        }
       }
-    } catch (_) {
-      setPillStatus('idle');
-    }
-  }
-
-  const origSetItem = Storage.prototype.setItem;
-  Storage.prototype.setItem = function (key, value) {
-    origSetItem.apply(this, arguments);
-    if (key === STATE_KEY && currentUser && !isLockHeldByOther()) {
-      const fp = getFingerprint(value);
-      if (fp === lastSavedFingerprint) return;
-      hasUnsavedChanges = true;
-      setPillStatus('saving');
-      clearTimeout(saveTimer);
-      saveTimer = setTimeout(() => {
-        flushLocalToCloud(true);
-      }, 400);
     }
   };
+
+  // --- 2. Click Handlers (Take Over + Pill Refresh) ---
+  const takeoverBtn = document.getElementById('tcpsg-takeover');
+  if (takeoverBtn) {
+    takeoverBtn.addEventListener('click', () => {
+      claimLock(true);
+    });
+  }
 
   document.addEventListener('click', (e) => {
-    if (!currentUser || isLockHeldByOther()) return;
-    if (e.target.closest('.keypad-card button')) {
-      claimLock();
+    // Capture click on #sync-status-pill before parent .brand-btn navigates
+    if (e.target.closest('#sync-status-pill')) {
+      e.preventDefault();
+      e.stopPropagation();
+      const bridge = getBridge();
+      if (bridge && bridge.hasUnsavedChanges && bridge.hasUnsavedChanges()) {
+        bridge.flush().finally(() => window.location.reload());
+      } else {
+        window.location.reload();
+      }
+      return;
+    }
+
+    // Claim/refresh scorer lock on keypad button taps (throttled every 30s)
+    if (isActiveAdmin() && !isLockHeldByOther() && e.target.closest('.keypad-card button')) {
+      claimLock(false);
     }
   }, true);
 
+  // --- 3. iOS Safari & PWA Rollback Shield ---
   document.addEventListener('visibilitychange', () => {
+    const bridge = getBridge();
+    const info = getInfo();
+
     if (document.visibilityState === 'hidden') {
       hiddenAt = Date.now();
-      if (hasUnsavedChanges) flushLocalToCloud(true);
+      if (bridge && bridge.hasUnsavedChanges && bridge.hasUnsavedChanges()) {
+        bridge.flush();
+      }
     } else if (document.visibilityState === 'visible') {
-      isSaving = false;
-      setPillStatus('idle');
-      if (currentUser && !isLockHeldByOther()) {
-        reconcileLocalVsCloud();
-      } else if (hiddenAt && (Date.now() - hiddenAt) > 15000) {
-        window.location.reload();
+      if (isActiveAdmin(info) && !isLockHeldByOther()) {
+        if (bridge && typeof bridge.reconcile === 'function') {
+          bridge.reconcile();
+        } else {
+          setPillSafe('cloud');
+        }
+      } else if (info.mode === 'cloud' && !info.user && hiddenAt && (Date.now() - hiddenAt) > 15000) {
+        if (bridge && typeof bridge.refreshViewer === 'function') {
+          bridge.refreshViewer();
+        }
+      } else if (info.mode === 'cloud') {
+        setPillSafe('cloud');
       }
     }
   });
 
   window.addEventListener('pagehide', () => {
-    if (hasUnsavedChanges) flushLocalToCloud(true);
+    const bridge = getBridge();
+    if (bridge && bridge.hasUnsavedChanges && bridge.hasUnsavedChanges()) {
+      bridge.flush();
+    }
   });
 
+  function attachLockListener() {
+    if (lockUnsub) return;
+    const ref = getLockRef();
+    if (!ref) return;
+    try {
+      lockUnsub = ref.onSnapshot((snap) => {
+        lockData = snap.exists ? snap.data() : null;
+        applyLockUI();
+      }, () => {});
+    } catch (_) {}
+  }
+
   function boot() {
-    if (!window.firebase || !firebase.apps || !firebase.apps.length || !firebase.auth) {
-      setTimeout(boot, 400);
+    const info = getInfo();
+    if (info.db && info.enabled) {
+      attachLockListener();
+      applyLockUI();
       return;
     }
-
-    firebase.auth().onAuthStateChanged((user) => {
-      currentUser = (user && user.email) ? user : null;
-      applyLockUI();
-      if (currentUser) {
-        reconcileLocalVsCloud();
-      }
-    });
-
-    getLockRef().onSnapshot((snap) => {
-      lockData = snap.exists ? snap.data() : null;
-      applyLockUI();
-    }, () => {});
-
-    setInterval(() => {
-      if (document.visibilityState === 'visible' && !currentUser) {
-        getStateRef().get().catch(() => {});
-      }
-    }, 15000);
+    if (++bootAttempts < MAX_BOOT_RETRIES) {
+      setTimeout(boot, 400);
+    }
   }
 
   boot();
