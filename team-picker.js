@@ -1,12 +1,14 @@
 /* =========================================================
    TCP Cricket — Master Player Pool & Match-Day Team Picker
-   Add 'team-picker.js' to the auto-loader array in index.html
+   (Persisted attendance, admin-guarded edits, bridge-native
+    team handoff, toast/confirm UX, zero duplicate hooks)
    ========================================================= */
 (function () {
   if (window.__TCP_PICKER_LOADED__) return;
   window.__TCP_PICKER_LOADED__ = true;
 
   const POOL_KEY = 'tcp_cricket_player_pool_v1';
+  const DRAFT_KEY = 'tcp_cricket_picker_draft_v1';
   const STATE_KEY = 'tcp_cricket_state_v3';
   const TEAMS_KEY = 'tcp_cricket_teams_v3';
 
@@ -15,10 +17,12 @@
   let manageMode = false;
   let searchQuery = '';
   let playerPool = [];
-  let assignments = {}; // { "Player Name": "A" | "B" | "P" (Present/Unassigned) }
+  let assignments = {}; // { "Player Name": "A" | "B" | "P" }
   let teamAName = 'Team A';
   let teamBName = 'Team B';
   let bootAttempts = 0;
+  let poolFetched = false;
+  let renderHooked = false;
   const MAX_BOOT_RETRIES = 25;
 
   function esc(str) {
@@ -31,6 +35,18 @@
     return window.__TCP_SYNC_BRIDGE__ || null;
   }
 
+  function notifyToast(msg, isErr) {
+    const b = getBridge();
+    if (b && typeof b.toast === 'function') b.toast(msg, Boolean(isErr));
+    else if (isErr && typeof window.alert === 'function') window.alert(msg);
+  }
+
+  async function askConfirm(msg, opts) {
+    const b = getBridge();
+    if (b && typeof b.confirm === 'function') return await b.confirm(msg, opts);
+    return typeof window.confirm === 'function' ? window.confirm(msg) : true;
+  }
+
   function scrollTopSafe() {
     try { window.scrollTo(0, 0); } catch (_) {}
   }
@@ -41,6 +57,23 @@
       isAdminUser = Boolean(b.getInfo().isAdminUI);
     }
     return isAdminUser;
+  }
+
+  function loadDraft() {
+    try {
+      const d = JSON.parse(localStorage.getItem(DRAFT_KEY) || '{}');
+      if (d && typeof d === 'object') {
+        if (d.assignments && typeof d.assignments === 'object') assignments = d.assignments;
+        if (d.teamAName) teamAName = String(d.teamAName);
+        if (d.teamBName) teamBName = String(d.teamBName);
+      }
+    } catch (_) {}
+  }
+
+  function saveDraft() {
+    try {
+      localStorage.setItem(DRAFT_KEY, JSON.stringify({ assignments, teamAName, teamBName }));
+    } catch (_) {}
   }
 
   const style = document.createElement('style');
@@ -63,7 +96,7 @@
     .tcppick-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
     .tcppick-inp {
       width: 100%; background: var(--input); border: 1px solid var(--border-light);
-      border-radius: 10px; padding: 8px 10px; color: var(--text); font-size: 14px; font-weight: 700;
+      border-radius: 10px; padding: 8px 10px; color: var(--text); font-size: 16px; font-weight: 700;
     }
     .tcppick-inp:focus { outline: none; border-color: var(--emerald); }
     .tcppick-stats {
@@ -92,7 +125,7 @@
     .tcppick-row.state-P { border-color: var(--amber); background: var(--amber-bg); }
     .tcppick-name {
       flex: 1; font-size: 13.5px; font-weight: 700; color: var(--text); cursor: pointer;
-      display: flex; align-items: center; gap: 6px; user-select: none;
+      display: flex; align-items: center; gap: 6px; user-select: none; background: none; border: none; padding: 0; text-align: left;
     }
     .tcppick-pills { display: flex; gap: 5px; align-items: center; }
     .tcppick-pill {
@@ -112,6 +145,7 @@
 
   const view = document.createElement('section');
   view.id = 'tcppick-view';
+  view.setAttribute('aria-label', 'Match-Day Team Picker');
   view.innerHTML = `
     <div class="tcppick-card">
       <div class="tcppick-head">
@@ -119,7 +153,7 @@
           <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M22 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
           Match-Day Team Picker
         </span>
-        <button type="button" class="tcppick-btn" id="tcppick-manage-btn" style="padding:5px 9px;font-size:11px;">Edit Pool</button>
+        <button type="button" class="tcppick-btn" id="tcppick-manage-btn" style="padding:5px 9px;font-size:11px;display:none;">Edit Pool</button>
       </div>
       <div class="tcppick-body">
         <div class="tcppick-grid-2">
@@ -147,12 +181,12 @@
           <button type="button" class="tcppick-btn" id="tcppick-clear">Clear</button>
         </div>
 
-        <div class="tcppick-add-row">
+        <div class="tcppick-add-row" id="tcppick-add-row">
           <input id="tcppick-new-player" class="tcppick-inp" placeholder="+ Add player(s) (comma separated)..." />
           <button type="button" class="tcppick-btn tcppick-btn-green" id="tcppick-add-btn">Add</button>
         </div>
 
-        <input id="tcppick-search" class="tcppick-inp" placeholder="Search master player pool..." style="padding:7px 10px;font-size:13px;" />
+        <input id="tcppick-search" class="tcppick-inp" placeholder="Search master player pool..." style="padding:7px 10px;font-size:14px;" />
 
         <div style="font-size:11px;color:var(--muted);">
           Tip: Tap a team button to assign directly, or tap a <strong>player's name</strong> to mark Present and hit <strong>Auto-Shuffle</strong>.
@@ -172,13 +206,15 @@
     const main = document.getElementById('app-main');
     if (main && !document.getElementById('tcppick-view')) {
       main.insertAdjacentElement('afterend', view);
+      document.getElementById('tcppick-name-A').value = teamAName;
+      document.getElementById('tcppick-name-B').value = teamBName;
     }
   }
 
   function dedupeSort(list) {
     const map = new Map();
     (list || []).forEach(n => {
-      const clean = String(n || '').trim();
+      const clean = String(n || '').trim().replace(/\s+/g, ' ');
       if (clean && !map.has(clean.toLowerCase())) map.set(clean.toLowerCase(), clean);
     });
     return Array.from(map.values()).sort((a, b) => a.localeCompare(b));
@@ -186,27 +222,29 @@
 
   function harvestExistingPlayers() {
     const found = [];
-    try {
-      const teams = JSON.parse(localStorage.getItem(TEAMS_KEY) || '[]');
-      teams.forEach(t => (t.players || []).forEach(p => found.push(p)));
-    } catch (_) {}
-    try {
-      const st = JSON.parse(localStorage.getItem(STATE_KEY) || '{}');
-      (st.matches || []).forEach(m => {
-        if (m.squads) {
-          (m.squads.A || []).forEach(p => found.push(p));
-          (m.squads.B || []).forEach(p => found.push(p));
-        }
-        (m.innings || []).forEach(inn => {
-          (inn.batters || []).forEach(b => found.push(b.name));
-          (inn.bowlers || []).forEach(b => found.push(b.name));
-        });
+    const b = getBridge();
+    const teams = (b && b.getTeams ? b.getTeams() : (() => {
+      try { return JSON.parse(localStorage.getItem(TEAMS_KEY) || '[]'); } catch (_) { return []; }
+    })()) || [];
+    teams.forEach(t => (t.players || []).forEach(p => found.push(p)));
+
+    const matches = (b && b.getMatches ? b.getMatches() : (() => {
+      try { return (JSON.parse(localStorage.getItem(STATE_KEY) || '{}').matches) || []; } catch (_) { return []; }
+    })()) || [];
+    matches.forEach(m => {
+      if (m.squads) {
+        (m.squads.A || []).forEach(p => found.push(p));
+        (m.squads.B || []).forEach(p => found.push(p));
+      }
+      (m.innings || []).forEach(inn => {
+        (inn.batters || []).forEach(bt => found.push(bt.name));
+        (inn.bowlers || []).forEach(bw => found.push(bw.name));
       });
-    } catch (_) {}
+    });
     return dedupeSort(found);
   }
 
-  function loadPool() {
+  function loadPool(forceCloud) {
     try {
       const local = JSON.parse(localStorage.getItem(POOL_KEY) || '[]');
       if (Array.isArray(local) && local.length) playerPool = dedupeSort(local);
@@ -219,8 +257,12 @@
       }
     }
 
-    if (window.firebase && firebase.apps && firebase.apps.length && firebase.firestore) {
-      firebase.firestore().collection('tcp_cricket').doc('player_pool').get().then(snap => {
+    const b = getBridge();
+    const info = b && b.getInfo ? b.getInfo() : null;
+    const db = (info && info.db) || null;
+    if (db && (!poolFetched || forceCloud)) {
+      poolFetched = true;
+      db.collection('tcp_cricket').doc('player_pool').get().then(snap => {
         if (snap.exists && Array.isArray(snap.data().players) && snap.data().players.length) {
           playerPool = dedupeSort(snap.data().players);
           try { localStorage.setItem(POOL_KEY, JSON.stringify(playerPool)); } catch (_) {}
@@ -233,14 +275,18 @@
   async function savePool() {
     playerPool = dedupeSort(playerPool);
     try { localStorage.setItem(POOL_KEY, JSON.stringify(playerPool)); } catch (_) {}
-    try {
-      if (isAdminUser && window.firebase && firebase.apps && firebase.apps.length && firebase.firestore) {
-        await firebase.firestore().collection('tcp_cricket').doc('player_pool').set({
+    const b = getBridge();
+    const info = b && b.getInfo ? b.getInfo() : null;
+    if (isAdminUser && info && info.db) {
+      try {
+        await info.db.collection('tcp_cricket').doc('player_pool').set({
           players: playerPool,
           updatedAt: Date.now()
         });
+      } catch (err) {
+        notifyToast('Could not sync player pool: ' + (err.message || err), true);
       }
-    } catch (_) {}
+    }
   }
 
   function getSelectedLists() {
@@ -272,6 +318,10 @@
       `*${teamBName} (${teamB.length}):*\n${teamB.length ? teamB.map((p, i) => `${i + 1}. ${p}`).join('\n') : '—'}`;
     waBtn.href = 'https://wa.me/?text=' + encodeURIComponent(waText);
 
+    const manageBtn = document.getElementById('tcppick-manage-btn');
+    if (manageBtn) manageBtn.style.display = isAdminUser ? 'inline-block' : 'none';
+    const addRow = document.getElementById('tcppick-add-row');
+    if (addRow) addRow.style.display = isAdminUser ? 'flex' : 'none';
     const loadBtn = document.getElementById('tcppick-load-match');
     loadBtn.style.display = isAdminUser ? 'inline-block' : 'none';
   }
@@ -294,11 +344,11 @@
       const safe = esc(name);
       return `
         <div class="tcppick-row ${st ? 'state-' + st : ''}" data-player="${safe}">
-          <div class="tcppick-name" data-act="toggle-P"><span>${safe}</span> ${badge}</div>
+          <button type="button" class="tcppick-name" data-act="toggle-P"><span>${safe}</span> ${badge}</button>
           <div class="tcppick-pills">
             <button type="button" class="tcppick-pill ${st === 'A' ? 'active-A' : ''}" data-act="set-A">${esc(teamAName || 'Team A')}</button>
             <button type="button" class="tcppick-pill ${st === 'B' ? 'active-B' : ''}" data-act="set-B">${esc(teamBName || 'Team B')}</button>
-            ${manageMode ? `<button type="button" class="tcppick-del" data-act="del">✕</button>` : ''}
+            ${manageMode && isAdminUser ? `<button type="button" class="tcppick-del" data-act="del" aria-label="Remove ${safe}">✕</button>` : ''}
           </div>
         </div>
       `;
@@ -310,31 +360,38 @@
     if (!syncAdminFlag()) return;
     const { teamA, teamB } = getSelectedLists();
     if (!teamA.length && !teamB.length) {
-      alert('Assign at least a few players to Team A and Team B first.');
+      notifyToast('Assign at least a few players to Team A and Team B first.', true);
       return;
     }
 
     const b = getBridge();
+    if (b && typeof b.loadSetupTeams === 'function') {
+      closePickerTab();
+      b.loadSetupTeams({
+        teamA: teamAName || 'Team A',
+        playersA: teamA,
+        teamB: teamBName || 'Team B',
+        playersB: teamB
+      });
+      notifyToast('Match-day teams loaded into Setup!');
+      return;
+    }
+
+    // Fallback if bridge helper unavailable
     let teams = (b && b.getTeams ? b.getTeams().slice() : []);
-    if (!teams.length) {
-      try { teams = JSON.parse(localStorage.getItem(TEAMS_KEY) || '[]'); } catch (_) {}
-      if (!Array.isArray(teams)) teams = [];
-    }
-
-    const idA = 'tcp_picker_team_a';
-    const idB = 'tcp_picker_team_b';
-    teams = teams.filter(t => t.id !== idA && t.id !== idB);
-    teams.unshift(
-      { id: idA, name: teamAName || 'Team A', players: teamA },
-      { id: idB, name: teamBName || 'Team B', players: teamB }
-    );
-
-    if (b && typeof b.applyExternalTeamsUpdate === 'function') {
-      await b.applyExternalTeamsUpdate(teams);
-    } else {
-      try { localStorage.setItem(TEAMS_KEY, JSON.stringify(teams)); } catch (_) {}
-    }
-
+    const upsertTeam = (name, players) => {
+      const idx = teams.findIndex(t => t && t.name && t.name.toLowerCase() === name.toLowerCase());
+      if (idx >= 0) {
+        teams[idx] = Object.assign({}, teams[idx], { players, updatedAt: Date.now() });
+        return teams[idx].id;
+      }
+      const id = 'team_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6);
+      teams.unshift({ id, name, players, updatedAt: Date.now() });
+      return id;
+    };
+    const idA = upsertTeam(teamAName || 'Team A', teamA);
+    const idB = upsertTeam(teamBName || 'Team B', teamB);
+    if (b && typeof b.applyExternalTeamsUpdate === 'function') await b.applyExternalTeamsUpdate(teams);
     closePickerTab();
     const setupTab = document.getElementById('nav-setup');
     if (setupTab && !setupTab.classList.contains('hidden')) {
@@ -344,7 +401,7 @@
         if (sA) { sA.value = idA; sA.dispatchEvent(new Event('change', { bubbles: true })); }
         const sB = document.querySelector('select[data-setup-load-team="B"]');
         if (sB) { sB.value = idB; sB.dispatchEvent(new Event('change', { bubbles: true })); }
-      }, 120);
+      }, 80);
     }
   }
 
@@ -356,19 +413,21 @@
 
   function openPickerTab() {
     mountView();
-    loadPool();
+    loadPool(false);
     syncAdminFlag();
     isPickerOpen = true;
-    const sheet = document.getElementById('more-sheet-backdrop');
-    if (sheet) sheet.classList.remove('open');
-    const main = document.getElementById('app-main');
-    if (main) main.style.display = 'none';
-    const tossView = document.getElementById('tcptoss-view');
-    if (tossView) tossView.classList.remove('open');
-    const tossTab = document.getElementById('nav-toss');
-    if (tossTab) tossTab.classList.remove('active');
+    const b = getBridge();
+    if (b && typeof b.openView === 'function') {
+      b.openView('picker');
+    } else {
+      const sheet = document.getElementById('more-sheet-backdrop');
+      if (sheet) sheet.classList.remove('open');
+      const main = document.getElementById('app-main');
+      if (main) main.style.display = 'none';
+      const tossView = document.getElementById('tcptoss-view');
+      if (tossView) tossView.classList.remove('open');
+    }
     view.classList.add('open');
-
     syncPickerActive();
     renderList();
     scrollTopSafe();
@@ -376,6 +435,9 @@
 
   function closePickerTab() {
     isPickerOpen = false;
+    manageMode = false;
+    const mBtn = document.getElementById('tcppick-manage-btn');
+    if (mBtn) mBtn.textContent = 'Edit Pool';
     view.classList.remove('open');
     const main = document.getElementById('app-main');
     if (main) main.style.display = '';
@@ -384,20 +446,25 @@
   }
 
   view.addEventListener('input', (e) => {
-    if (e.target.id === 'tcppick-name-A') { teamAName = e.target.value.trim() || 'Team A'; updateSummary(); }
-    else if (e.target.id === 'tcppick-name-B') { teamBName = e.target.value.trim() || 'Team B'; updateSummary(); }
+    if (e.target.id === 'tcppick-name-A') { teamAName = e.target.value.trim() || 'Team A'; saveDraft(); updateSummary(); }
+    else if (e.target.id === 'tcppick-name-B') { teamBName = e.target.value.trim() || 'Team B'; saveDraft(); updateSummary(); }
     else if (e.target.id === 'tcppick-search') { searchQuery = e.target.value; renderList(); }
   });
 
-  view.addEventListener('click', (e) => {
+  view.addEventListener('click', async (e) => {
     const id = e.target.id;
     if (id === 'tcppick-manage-btn') {
+      if (!syncAdminFlag()) return;
       manageMode = !manageMode;
       e.target.textContent = manageMode ? 'Done' : 'Edit Pool';
       renderList();
       return;
     }
     if (id === 'tcppick-add-btn') {
+      if (!syncAdminFlag()) {
+        notifyToast('Admin sign-in required to add players to master pool', true);
+        return;
+      }
       const inp = document.getElementById('tcppick-new-player');
       const raw = (inp.value || '').split(/[,\n]+/).map(s => s.trim()).filter(Boolean);
       if (raw.length) {
@@ -408,6 +475,7 @@
           assignments[key] = 'P';
         });
         inp.value = '';
+        saveDraft();
         savePool();
         renderList();
       }
@@ -415,13 +483,14 @@
     }
     if (id === 'tcppick-clear') {
       assignments = {};
+      saveDraft();
       renderList();
       return;
     }
     if (id === 'tcppick-shuffle') {
       const active = playerPool.filter(p => assignments[p]);
       if (active.length < 2) {
-        alert('Tap at least 2 players to mark them Present before shuffling.');
+        notifyToast('Tap at least 2 players to mark them Present before shuffling.', true);
         return;
       }
       for (let i = active.length - 1; i > 0; i--) {
@@ -430,6 +499,7 @@
       }
       const half = Math.ceil(active.length / 2);
       active.forEach((p, idx) => { assignments[p] = idx < half ? 'A' : 'B'; });
+      saveDraft();
       renderList();
       return;
     }
@@ -449,10 +519,14 @@
     else if (act === 'set-B') assignments[player] = assignments[player] === 'B' ? '' : 'B';
     else if (act === 'toggle-P') assignments[player] = assignments[player] ? '' : 'P';
     else if (act === 'del') {
+      if (!syncAdminFlag()) return;
+      const ok = await askConfirm(`Remove "${player}" from the master player pool?`, { title: 'Remove Player', confirmText: 'Remove', danger: true });
+      if (!ok) return;
       playerPool = playerPool.filter(p => p !== player);
       delete assignments[player];
       savePool();
     }
+    saveDraft();
     renderList();
   });
 
@@ -475,9 +549,13 @@
       if (anchor) grid.insertBefore(btn, anchor);
       else grid.appendChild(btn);
     }
-    if (isPickerOpen) {
-      syncPickerActive();
-    }
+    if (isPickerOpen) syncPickerActive();
+  }
+
+  function onBridgeRender() {
+    syncAdminFlag();
+    injectPickerNav();
+    if (isPickerOpen) updateSummary();
   }
 
   document.addEventListener('click', (e) => {
@@ -489,12 +567,14 @@
   function boot() {
     const b = getBridge();
     if (b && typeof b.onRender === 'function') {
-      syncAdminFlag();
-      b.onRender(() => {
+      if (!renderHooked) {
         syncAdminFlag();
-        injectPickerNav();
-        if (isPickerOpen) updateSummary();
-      });
+        b.onRender(onBridgeRender);
+        if (typeof b.registerView === 'function') {
+          b.registerView('picker', closePickerTab);
+        }
+        renderHooked = true;
+      }
       injectPickerNav();
       return;
     }
@@ -503,7 +583,8 @@
     }
   }
 
-  loadPool();
+  loadDraft();
+  loadPool(false);
   injectPickerNav();
   boot();
 })();

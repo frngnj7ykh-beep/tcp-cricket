@@ -1,7 +1,7 @@
 /* =========================================================
    TCP Cricket — Player Roles (BAT / BOWL / AR / WK) Add-On
    (Zero MutationObserver loop, scoped to #app-main, real
-    admin check, preserves casing, XSS-safe)
+    admin check, removes stale badges, no duplicate hooks)
    ========================================================= */
 (function () {
   if (window.__TCP_PLAYER_ROLES_LOADED__) return;
@@ -23,6 +23,7 @@
   let roleMap = {};
   let bootAttempts = 0;
   let rolesUnsub = null;
+  let renderHooked = false;
 
   try {
     roleMap = JSON.parse(localStorage.getItem(LOCAL_KEY) || '{}') || {};
@@ -44,6 +45,11 @@
     const b = getBridge();
     if (b && typeof b.getInfo === 'function') return Boolean(b.getInfo().isAdminUI);
     return false;
+  }
+
+  function notifyToast(msg, isErr) {
+    const b = getBridge();
+    if (b && typeof b.toast === 'function') b.toast(msg, Boolean(isErr));
   }
 
   // --- 1. Styles ---
@@ -115,8 +121,10 @@
         await info.db.collection('tcp_cricket').doc('player_roles').set({
           roles: roleMap,
           updatedAt: new Date().toISOString()
-        }, { merge: true });
-      } catch (_) {}
+        });
+      } catch (err) {
+        notifyToast('Could not sync player roles: ' + (err.message || err), true);
+      }
     }
   }
 
@@ -154,7 +162,6 @@
       if (Array.isArray(pool)) pool.forEach(add);
     } catch (_) {}
 
-    // Fallback for players tagged manually who aren't in a squad/match yet
     Object.keys(roleMap).forEach(k => {
       if (!names.has(k)) names.set(k, k.replace(/\b\w/g, c => c.toUpperCase()));
     });
@@ -165,6 +172,9 @@
   // --- 4. Modal UI ---
   const modal = document.createElement('div');
   modal.id = 'tcppr-modal';
+  modal.setAttribute('role', 'dialog');
+  modal.setAttribute('aria-modal', 'true');
+  modal.setAttribute('aria-label', 'Player Roles');
   modal.innerHTML = `
     <div class="tcppr-box">
       <div class="tcppr-head">
@@ -172,11 +182,11 @@
           <div style="font-size:16px;font-weight:800;color:var(--text);">Player Roles</div>
           <div style="font-size:11px;color:var(--muted);">BAT • BOWL • AR • WK</div>
         </div>
-        <button type="button" class="tcppr-close" id="tcppr-close">✕</button>
+        <button type="button" class="tcppr-close" id="tcppr-close" aria-label="Close">✕</button>
       </div>
       <div class="tcppr-add-bar" id="tcppr-add-bar">
         <input class="tcppr-input" id="tcppr-new-name" placeholder="Player name..." />
-        <select class="tcppr-select" id="tcppr-new-role">
+        <select class="tcppr-select" id="tcppr-new-role" aria-label="Role">
           <option value="BAT">BAT</option>
           <option value="BOWL">BOWL</option>
           <option value="AR">AR</option>
@@ -188,6 +198,10 @@
     </div>
   `;
   document.body.appendChild(modal);
+
+  function closeModal() {
+    modal.classList.remove('open');
+  }
 
   function renderModalList() {
     const canEdit = isAdminUI();
@@ -249,9 +263,14 @@
   }
 
   function applyBadgesToDOM() {
-    if (!Object.keys(roleMap).length) return;
     const main = document.getElementById('app-main');
     if (!main) return;
+    // Always clear stale badges even when roleMap is empty
+    const hasAnyRoles = Object.keys(roleMap).length > 0;
+    if (!hasAnyRoles) {
+      main.querySelectorAll('.tcppr-badge').forEach(el => el.remove());
+      return;
+    }
     const candidates = main.querySelectorAll('.player-name, .player-name-btn, .player-chip');
     candidates.forEach(el => {
       const existing = el.querySelector('.tcppr-badge');
@@ -264,7 +283,7 @@
 
       const key = norm(rawText);
       const code = roleMap[key];
-      if (!code) {
+      if (!code || !ROLES[code]) {
         if (existing) existing.remove();
         return;
       }
@@ -283,9 +302,15 @@
     });
   }
 
+  function onBridgeRender() {
+    mountNavButton();
+    applyBadgesToDOM();
+    if (modal.classList.contains('open')) renderModalList();
+  }
+
   // --- 6. Events & Init ---
-  document.getElementById('tcppr-close').onclick = () => modal.classList.remove('open');
-  modal.addEventListener('click', (e) => { if (e.target === modal) modal.classList.remove('open'); });
+  document.getElementById('tcppr-close').onclick = closeModal;
+  modal.addEventListener('click', (e) => { if (e.target === modal) closeModal(); });
   document.getElementById('tcppr-add-save').onclick = () => {
     const nameInp = document.getElementById('tcppr-new-name');
     const roleSel = document.getElementById('tcppr-new-role');
@@ -293,6 +318,9 @@
     setPlayerRole(nameInp.value.trim(), roleSel.value);
     nameInp.value = '';
   };
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && modal.classList.contains('open')) closeModal();
+  });
 
   function boot() {
     mountNavButton();
@@ -301,11 +329,13 @@
       if (++bootAttempts < MAX_BOOT_RETRIES) setTimeout(boot, 200);
       return;
     }
-    b.onRender(() => {
-      mountNavButton();
-      applyBadgesToDOM();
-      if (modal.classList.contains('open')) renderModalList();
-    });
+    if (!renderHooked) {
+      b.onRender(onBridgeRender);
+      if (typeof b.registerOverlay === 'function') {
+        b.registerOverlay('tcppr-modal', closeModal);
+      }
+      renderHooked = true;
+    }
     applyBadgesToDOM();
 
     const info = b.getInfo();
@@ -317,7 +347,12 @@
           applyBadgesToDOM();
           if (modal.classList.contains('open')) renderModalList();
         }
-      }, () => {});
+      }, () => {
+        if (rolesUnsub) {
+          try { rolesUnsub(); } catch (_) {}
+          rolesUnsub = null;
+        }
+      });
     } else if (!info.enabled && ++bootAttempts < MAX_BOOT_RETRIES) {
       setTimeout(boot, 300);
     }

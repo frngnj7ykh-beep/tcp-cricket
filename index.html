@@ -7,11 +7,11 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="TCP Cricket" />
-  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+  <meta http-equiv="Cache-Control" content="no-cache, must-revalidate" />
   <meta http-equiv="Pragma" content="no-cache" />
-  <meta http-equiv="Expires" content="0" />
   <link rel="icon" type="image/svg+xml" href="icon.svg" />
-  <link rel="apple-touch-icon" href="icon.svg" />
+  <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png" />
+  <link rel="apple-touch-icon" sizes="192x192" href="icon-192.png" />
   <link rel="manifest" href="manifest.json" />
   <title>Tamarind Cricket Players (TCP) — Live Cricket Scorer</title>
   <!-- Firebase v10.14.1 Compat SDKs -->
@@ -661,6 +661,26 @@
         padding-bottom: calc(104px + env(safe-area-inset-bottom, 0px));
       }
     }
+    .free-hit-pill {
+      display: inline-flex; align-items: center; gap: 4px;
+      padding: 2px 8px; border-radius: 999px; font-size: 10px; font-weight: 900;
+      letter-spacing: 0.06em; text-transform: uppercase;
+      background: #f59e0b; color: #1c1917; border: 1px solid #fde047;
+      animation: fh-pulse 1.2s ease-in-out infinite;
+    }
+    @keyframes fh-pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.05); } }
+    @media (prefers-reduced-motion: reduce) { .free-hit-pill { animation: none; } }
+    .pp-pill {
+      display: inline-flex; align-items: center; padding: 2px 7px; border-radius: 999px;
+      font-size: 10px; font-weight: 900; letter-spacing: 0.05em;
+      background: rgba(56, 189, 248, 0.22); color: #bae6fd; border: 1px solid rgba(56, 189, 248, 0.45);
+    }
+    .wake-btn-active {
+      background: var(--amber-bg) !important; border-color: var(--amber) !important; color: var(--amber-bright) !important;
+    }
+    .chart-svg { width: 100%; height: auto; display: block; }
+    .chart-legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 11px; color: var(--muted); font-weight: 700; margin-top: 6px; }
+    .chart-legend-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 4px; vertical-align: middle; }
   </style>
 </head>
 <body>
@@ -688,6 +708,9 @@
           </div>
         </button>
         <div class="header-actions">
+          <button type="button" id="wake-lock-btn" class="theme-toggle-btn" data-action="toggle-wake-lock" title="Keep Screen Awake" aria-label="Keep Screen Awake" style="display:none;">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="2.5"></rect><path d="M12 18h.01"></path><path d="M12 7v4m-2-2h4"></path></svg>
+          </button>
           <button type="button" id="refresh-btn" class="theme-toggle-btn refresh-btn" data-action="refresh-scores" title="Refresh Live Score" aria-label="Refresh Live Score">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"></path><polyline points="21 3 21 9 15 9"></polyline></svg>
           </button>
@@ -800,6 +823,7 @@
         historySearch: '',
         historyFilter: 'all',
         mode: 'local', // 'local' | 'cloud'
+        cloudError: false,
         syncState: 'local', // 'local' | 'syncing' | 'cloud'
         user: null,
         primaryAdmin: '',
@@ -887,9 +911,9 @@
         return { list: arr, addedCount: addedCount };
       }
 
-      /* Auth Role Checks */
+      /* Auth Role Checks — NEVER treat a disconnected cloud viewer as local admin */
       function hasRealAdminRights() {
-        if (state.mode === 'local') return true;
+        if (state.mode === 'local' && !fb.enabled) return true;
         if (!state.user || !state.user.email) return false;
         var em = state.user.email.toLowerCase();
         if (state.primaryAdmin && em === state.primaryAdmin.toLowerCase()) return true;
@@ -900,12 +924,15 @@
         return hasRealAdminRights();
       }
 
-      /* Normalize match structure so legacy matches seamlessly support squads */
+      /* Normalize match structure so legacy matches seamlessly support squads & new rules */
       function normalizeMatch(m) {
         if (!m) return m;
         if (!m.squads) m.squads = { A: [], B: [] };
         if (!Array.isArray(m.squads.A)) m.squads.A = [];
         if (!Array.isArray(m.squads.B)) m.squads.B = [];
+        if (typeof m.maxOversPerBowler !== 'number') m.maxOversPerBowler = 0;
+        if (typeof m.powerplayOvers !== 'number') m.powerplayOvers = 0;
+        if (typeof m.lastBatterStands !== 'boolean') m.lastBatterStands = false;
         if (!m.innings || m.innings.length < 2) return m;
 
         m.innings.forEach(function (inn, idx) {
@@ -916,6 +943,8 @@
             inn.bowlingSide = inn.battingSide === 'A' ? 'B' : 'A';
           }
           if (typeof inn.lastOverBowler !== 'string') inn.lastOverBowler = '';
+          if (typeof inn.freeHit !== 'boolean') inn.freeHit = false;
+          if (typeof inn.currentOverBowlerRuns !== 'number') inn.currentOverBowlerRuns = Number(inn.currentOverRuns) || 0;
           if (!Array.isArray(inn.batters)) inn.batters = [];
           if (!Array.isArray(inn.bowlers)) inn.bowlers = [];
           if (!Array.isArray(inn.fow)) inn.fow = [];
@@ -923,7 +952,6 @@
           if (!Array.isArray(inn.currentOverBalls)) inn.currentOverBalls = [];
           if (!inn.extras) inn.extras = { wd: 0, nb: 0, b: 0, lb: 0 };
 
-          // Ensure any existing batters/bowlers appear in the match squads
           var batNames = inn.batters.map(function (b) { return b.name; });
           var bowlNames = inn.bowlers.map(function (bw) { return bw.name; });
           m.squads[inn.battingSide] = addUniquePlayers(m.squads[inn.battingSide], batNames).list;
@@ -979,6 +1007,9 @@
           oversLimit: 10,
           wicketsLimit: Math.min(10, Math.max(1, playersA.length - 1)),
           wicketsManual: false,
+          maxOversPerBowler: 0,
+          powerplayOvers: 0,
+          lastBatterStands: false,
           teamA: defaultA,
           teamB: defaultB,
           playersA: playersA,
@@ -1167,6 +1198,57 @@
         return !!(window.TCPSyncGuard && typeof window.TCPSyncGuard.isLockedByOther === 'function' && window.TCPSyncGuard.isLockedByOther());
       }
 
+      var LEGACY_EMBED_LIMIT_BYTES = 650 * 1024;
+      var dirtyMatchIds = {};
+
+      function markMatchDirty(id) {
+        if (id) dirtyMatchIds[id] = true;
+      }
+
+      async function writeSplitMatchesToCloud(matches, activeId) {
+        if (!fb.db) return;
+        var col = fb.db.collection('tcp_cricket').doc('state').collection('matches');
+        var toWrite = [];
+        matches.forEach(function (m) {
+          if (!m || !m.id) return;
+          if (m.id === activeId || dirtyMatchIds[m.id]) toWrite.push(m);
+        });
+        if (!toWrite.length && activeId) {
+          var act = matches.find(function (m) { return m && m.id === activeId; });
+          if (act) toWrite.push(act);
+        }
+        for (var i = 0; i < toWrite.length; i++) {
+          await col.doc(toWrite[i].id).set(toWrite[i]);
+          delete dirtyMatchIds[toWrite[i].id];
+        }
+      }
+
+      async function mergeSplitMatchesFromCloud(stateDocData) {
+        var base = Array.isArray(stateDocData && stateDocData.matches) ? stateDocData.matches.slice() : [];
+        if (!fb.db) return base;
+        var shouldFetchSplit = Boolean(
+          (stateDocData && stateDocData.storageMode === 'split') ||
+          (stateDocData && Array.isArray(stateDocData.matchIds) && stateDocData.matchIds.length > base.length)
+        );
+        if (!shouldFetchSplit) return base;
+        try {
+          var subSnap = await fb.db.collection('tcp_cricket').doc('state').collection('matches').get();
+          var byId = {};
+          base.forEach(function (m) { if (m && m.id) byId[m.id] = m; });
+          subSnap.forEach(function (doc) {
+            var sm = doc.data();
+            if (!sm || !sm.id) return;
+            var prev = byId[sm.id];
+            if (!prev || (Number(sm.updatedAt) || 0) >= (Number(prev.updatedAt) || 0)) {
+              byId[sm.id] = sm;
+            }
+          });
+          return Object.keys(byId).map(function (k) { return byId[k]; });
+        } catch (err) {
+          return base;
+        }
+      }
+
       async function flushStateToCloud() {
         if (state.mode !== 'cloud' || !fb.enabled || !fb.db) return;
         if (!hasRealAdminRights()) return;
@@ -1183,11 +1265,24 @@
         compactMatchesForStorage(state.matches, state.activeMatchId);
         setSyncState('saving');
         try {
-          await fb.db.collection('tcp_cricket').doc('state').set({
-            matches: state.matches,
+          await writeSplitMatchesToCloud(state.matches, state.activeMatchId);
+
+          var payload = {
             activeMatchId: state.activeMatchId,
-            updatedAt: writeAt
-          });
+            updatedAt: writeAt,
+            storageMode: 'split',
+            matchIds: state.matches.map(function (m) { return m.id; }).filter(Boolean)
+          };
+          var serializedLen = 0;
+          try { serializedLen = JSON.stringify(state.matches).length; } catch (e) { serializedLen = LEGACY_EMBED_LIMIT_BYTES + 1; }
+          if (serializedLen < LEGACY_EMBED_LIMIT_BYTES) {
+            payload.matches = state.matches;
+          } else {
+            payload.matches = state.matches.filter(function (m) { return m && m.id === state.activeMatchId; });
+          }
+
+          await fb.db.collection('tcp_cricket').doc('state').set(payload);
+          state.cloudError = false;
           if (seq === syncMeta.saveSeq) {
             syncMeta.saving = false;
             if (syncMeta.queued) {
@@ -1210,7 +1305,16 @@
       function applyRemoteState(d, shouldRender) {
         if (!d) return;
         if (Array.isArray(d.matches)) {
-          state.matches = d.matches.map(normalizeMatch);
+          if (d.storageMode === 'split' && Array.isArray(d.matchIds) && d.matchIds.length > d.matches.length && state.matches.length) {
+            var byId = {};
+            state.matches.forEach(function (m) { if (m && m.id) byId[m.id] = m; });
+            d.matches.forEach(function (m) { if (m && m.id) byId[m.id] = normalizeMatch(m); });
+            var allowed = {};
+            d.matchIds.forEach(function (id) { allowed[id] = true; });
+            state.matches = Object.keys(byId).filter(function (id) { return allowed[id]; }).map(function (id) { return byId[id]; });
+          } else {
+            state.matches = d.matches.map(normalizeMatch);
+          }
         }
         if (d.activeMatchId) state.activeMatchId = d.activeMatchId;
         sortMatches();
@@ -1237,6 +1341,8 @@
             return;
           }
           var cloud = snap.data() || {};
+          var merged = await mergeSplitMatchesFromCloud(cloud);
+          if (merged.length) cloud = Object.assign({}, cloud, { matches: merged });
           var cldInfo = getProgressInfo(cloud);
           var isRecent = locInfo.updatedAt > 0 && (Date.now() - locInfo.updatedAt) < 2 * 60 * 60 * 1000;
           var localIsAhead =
@@ -1262,16 +1368,18 @@
 
       var stateUnsub = null;
       var manualRefreshInFlight = false;
+      var adminsRetryTimer = null;
+      var teamsRetryTimer = null;
 
       function ensureStateListener() {
         if (stateUnsub || !fb.enabled || !fb.db) return;
         try {
           stateUnsub = fb.db.collection('tcp_cricket').doc('state').onSnapshot(
             function (snap) {
-              // Ignore our own pending local write echoing back from Firestore cache
               if (snap.metadata && snap.metadata.hasPendingWrites) {
                 return;
               }
+              state.cloudError = false;
               if (state.mode !== 'cloud') state.mode = 'cloud';
               if (snap.exists) {
                 var d = snap.data() || {};
@@ -1281,11 +1389,20 @@
                   activeMatchId: state.activeMatchId,
                   updatedAt: syncMeta.lastLocalUpdatedAt
                 });
-                // Rollback shield: ignore stale snapshot while unsaved local balls are pending
                 if (hasRealAdminRights() && (syncMeta.dirty || syncMeta.saving) && locInfo.updatedAt >= cldInfo.updatedAt) {
                   return;
                 }
                 applyRemoteState(d, false);
+                if (d.storageMode === 'split' && Array.isArray(d.matchIds) && d.matchIds.length > (Array.isArray(d.matches) ? d.matches.length : 0)) {
+                  mergeSplitMatchesFromCloud(d).then(function (full) {
+                    if (Array.isArray(full) && full.length && !syncMeta.dirty) {
+                      state.matches = full.map(normalizeMatch);
+                      sortMatches();
+                      saveLocalState(cldInfo.updatedAt);
+                      render();
+                    }
+                  }).catch(function () {});
+                }
               }
               if (state.syncState !== 'saving' && state.syncState !== 'saved') {
                 setSyncState('cloud');
@@ -1293,12 +1410,12 @@
               render();
             },
             function () {
-              // Clear handle so Refresh / resume / online can re-attach cleanly
+              // Keep state.mode = 'cloud' so disconnected viewers NEVER gain local admin rights
               if (stateUnsub) {
                 try { stateUnsub(); } catch (e) {}
                 stateUnsub = null;
               }
-              state.mode = 'local';
+              state.cloudError = true;
               setSyncState('local');
               render();
             }
@@ -1321,10 +1438,13 @@
         if (!fb.enabled || !fb.db) return { ok: false };
         try {
           var snap = await fetchCloudStateSnap();
+          state.cloudError = false;
           state.mode = 'cloud';
           ensureStateListener();
           if (snap && snap.exists) {
             var cloud = snap.data() || {};
+            var merged = await mergeSplitMatchesFromCloud(cloud);
+            if (merged.length) cloud = Object.assign({}, cloud, { matches: merged });
             var locInfo = getProgressInfo({
               matches: state.matches,
               activeMatchId: state.activeMatchId,
@@ -1349,10 +1469,14 @@
         }
         try {
           var snap = await fetchCloudStateSnap();
+          state.cloudError = false;
           state.mode = 'cloud';
           ensureStateListener();
           if (snap && snap.exists) {
-            applyRemoteState(snap.data() || {}, true);
+            var d = snap.data() || {};
+            var merged = await mergeSplitMatchesFromCloud(d);
+            if (merged.length) d = Object.assign({}, d, { matches: merged });
+            applyRemoteState(d, true);
             setSyncState('cloud');
             return { ok: true, applied: true };
           }
@@ -1413,7 +1537,10 @@
       async function persistState() {
         var now = Date.now();
         var active = getActiveMatch();
-        if (active) active.updatedAt = now;
+        if (active) {
+          active.updatedAt = now;
+          markMatchDirty(active.id);
+        }
         syncMeta.lastLocalUpdatedAt = now;
         syncMeta.dirty = true;
         sortMatches();
@@ -1451,6 +1578,10 @@
 
       async function saveAdminsCloud(primaryAdmin, adminsList) {
         if (!fb.enabled || !fb.db) return;
+        if (!hasRealAdminRights() && state.primaryAdmin) {
+          showToast('Admin login required to update admins', true);
+          return;
+        }
         try {
           setSyncState('saving');
           await fb.db.collection('tcp_cricket').doc('admins').set({
@@ -1458,7 +1589,6 @@
             admins: adminsList,
             updatedAt: Date.now()
           });
-          // Keep legacy doc in sync if accessible
           fb.db.collection('tcp_config').doc('admins').set({
             primaryAdmin: primaryAdmin,
             admins: adminsList,
@@ -1469,6 +1599,72 @@
           setSyncState('cloud');
           showToast('Admin save failed: ' + (err.message || ''), true);
         }
+      }
+
+      /* In-app Promise-based Confirm Dialog (replaces blocking window.confirm) */
+      function showConfirmDialog(message, opts) {
+        return new Promise(function (resolve) {
+          var o = opts || {};
+          var title = o.title || 'Confirm Action';
+          var confirmText = o.confirmText || 'Confirm';
+          var cancelText = o.cancelText || 'Cancel';
+          var btnCls = o.danger ? 'btn-rose' : 'btn-primary';
+          openModal(
+            '<div class="modal-head"><span class="font-extrabold">' + esc(title) + '</span><button type="button" class="icon-btn" id="tcp-cfm-x" aria-label="Close">✕</button></div>' +
+            '<div class="modal-scroll text-sm muted" style="white-space:pre-line;">' + esc(message) + '</div>' +
+            '<div class="modal-foot">' +
+              '<button type="button" class="btn btn-subtle" style="flex:1;" id="tcp-cfm-no">' + esc(cancelText) + '</button>' +
+              '<button type="button" class="btn ' + btnCls + '" style="flex:1;" id="tcp-cfm-yes">' + esc(confirmText) + '</button>' +
+            '</div>'
+          );
+          var done = false;
+          function finish(val) {
+            if (done) return;
+            done = true;
+            closeModal();
+            resolve(val);
+          }
+          var y = document.getElementById('tcp-cfm-yes');
+          var n = document.getElementById('tcp-cfm-no');
+          var x = document.getElementById('tcp-cfm-x');
+          if (y) y.onclick = function () { finish(true); };
+          if (n) n.onclick = function () { finish(false); };
+          if (x) x.onclick = function () { finish(false); };
+        });
+      }
+
+      /* Shared Add-On Overlay & View Registry */
+      var registeredOverlays = [];
+      var registeredViews = {};
+
+      function closeAllExternalViews(exceptKey) {
+        Object.keys(registeredViews).forEach(function (k) {
+          if (k !== exceptKey && typeof registeredViews[k] === 'function') {
+            try { registeredViews[k](); } catch (e) {}
+          }
+        });
+      }
+
+      function closeTopMostOverlay() {
+        var modalBd = document.getElementById('modal-backdrop');
+        if (modalBd && modalBd.classList.contains('open')) {
+          closeModal();
+          return true;
+        }
+        var moreBd = document.getElementById('more-sheet-backdrop');
+        if (moreBd && moreBd.classList.contains('open')) {
+          moreBd.classList.remove('open');
+          return true;
+        }
+        for (var i = registeredOverlays.length - 1; i >= 0; i--) {
+          var ov = registeredOverlays[i];
+          var el = document.getElementById(ov.id);
+          if (el && el.classList.contains('open')) {
+            try { ov.close(); } catch (e) {}
+            return true;
+          }
+        }
+        return false;
       }
 
       var renderCallbacks = [];
@@ -1483,6 +1679,7 @@
           return {
             mode: state.mode,
             enabled: fb.enabled,
+            cloudError: state.cloudError,
             user: state.user,
             isAdmin: hasRealAdminRights(),
             isAdminUI: isAdmin(),
@@ -1496,6 +1693,44 @@
         refreshViewer: function () { return refreshViewerCloudState(); },
         pullLatest: function () { return forcePullCloudState(); },
         setPill: function (phase) { setSyncState(phase); },
+        toast: function (msg, isErr) { showToast(msg, isErr); },
+        confirm: function (msg, opts) { return showConfirmDialog(msg, opts); },
+        registerOverlay: function (id, closeFn) {
+          if (id && typeof closeFn === 'function') {
+            registeredOverlays = registeredOverlays.filter(function (o) { return o.id !== id; });
+            registeredOverlays.push({ id: id, close: closeFn });
+          }
+        },
+        registerView: function (key, closeFn) {
+          if (key && typeof closeFn === 'function') registeredViews[key] = closeFn;
+        },
+        openView: function (key) {
+          var sheet = document.getElementById('more-sheet-backdrop');
+          if (sheet) sheet.classList.remove('open');
+          closeAllExternalViews(key);
+          var main = document.getElementById('app-main');
+          if (main) main.style.display = 'none';
+        },
+        loadSetupTeams: function (opts) {
+          if (!isAdmin()) return false;
+          closeAllExternalViews(null);
+          if (!state.setup) initSetupDraft();
+          if (opts.teamA) state.setup.teamA = cleanName(opts.teamA);
+          if (Array.isArray(opts.playersA)) state.setup.playersA = addUniquePlayers([], opts.playersA).list;
+          if (opts.teamB) state.setup.teamB = cleanName(opts.teamB);
+          if (Array.isArray(opts.playersB)) state.setup.playersB = addUniquePlayers([], opts.playersB).list;
+          if (opts.tossWinner === 'A' || opts.tossWinner === 'B') state.setup.tossWinner = opts.tossWinner;
+          if (opts.tossDecision === 'bat' || opts.tossDecision === 'bowl') state.setup.tossDecision = opts.tossDecision;
+          state.setup.customStriker = false;
+          state.setup.customNonStriker = false;
+          state.setup.customBowler = false;
+          syncSetupOpeners();
+          state.currentTab = 'setup';
+          var main = document.getElementById('app-main');
+          if (main) main.style.display = '';
+          render();
+          return true;
+        },
         onRender: function (cb) {
           if (typeof cb === 'function' && renderCallbacks.indexOf(cb) < 0) {
             renderCallbacks.push(cb);
@@ -1523,6 +1758,7 @@
             state.matches = nextMatches.map(normalizeMatch);
           }
           if (nextActiveId) state.activeMatchId = nextActiveId;
+          markMatchDirty(state.activeMatchId);
           await persistState();
           render();
           if (opts && opts.toast) showToast(opts.toast);
@@ -1550,6 +1786,60 @@
         }
       }
 
+      function attachAdminsListener() {
+        if (!fb.db) return;
+        fb.db.collection('tcp_cricket').doc('admins').onSnapshot(
+          function (snap) {
+            if (snap.exists) {
+              var d = snap.data() || {};
+              state.primaryAdmin = String(d.primaryAdmin || '').trim().toLowerCase();
+              state.admins = Array.isArray(d.admins)
+                ? d.admins.map(function (e) { return String(e).trim().toLowerCase(); }).filter(Boolean)
+                : [];
+              notifySyncGuard();
+              render();
+            } else {
+              fb.db.collection('tcp_config').doc('admins').get().then(function (oldSnap) {
+                if (oldSnap.exists) {
+                  var od = oldSnap.data() || {};
+                  state.primaryAdmin = String(od.primaryAdmin || '').trim().toLowerCase();
+                  state.admins = Array.isArray(od.admins)
+                    ? od.admins.map(function (e) { return String(e).trim().toLowerCase(); }).filter(Boolean)
+                    : [];
+                  notifySyncGuard();
+                  render();
+                }
+              }).catch(function () {});
+            }
+          },
+          function () {
+            clearTimeout(adminsRetryTimer);
+            adminsRetryTimer = setTimeout(attachAdminsListener, 8000);
+          }
+        );
+      }
+
+      function attachTeamsListener() {
+        if (!fb.db) return;
+        fb.db.collection('tcp_cricket').doc('teams').onSnapshot(
+          function (snap) {
+            if (snap.metadata && snap.metadata.hasPendingWrites) return;
+            if (snap.exists) {
+              var d = snap.data() || {};
+              if (Array.isArray(d.teams)) {
+                state.teams = d.teams;
+                saveLocalTeams();
+                render();
+              }
+            }
+          },
+          function () {
+            clearTimeout(teamsRetryTimer);
+            teamsRetryTimer = setTimeout(attachTeamsListener, 8000);
+          }
+        );
+      }
+
       function initFirebaseAsync() {
         if (typeof firebase === 'undefined') {
           state.mode = 'local';
@@ -1564,7 +1854,6 @@
           fb.enabled = true;
           state.mode = 'cloud';
 
-          // Best-effort offline cache across flaky mobile connections (no-op in private mode)
           try {
             if (typeof fb.db.enablePersistence === 'function') {
               fb.db.enablePersistence({ synchronizeTabs: true }).catch(function () {});
@@ -1582,55 +1871,12 @@
             render();
           });
 
-          // 1. Admins Listener (tcp_cricket/admins with fallback to legacy tcp_config/admins)
-          fb.db.collection('tcp_cricket').doc('admins').onSnapshot(
-            function (snap) {
-              if (snap.exists) {
-                var d = snap.data() || {};
-                state.primaryAdmin = String(d.primaryAdmin || '').trim().toLowerCase();
-                state.admins = Array.isArray(d.admins)
-                  ? d.admins.map(function (e) { return String(e).trim().toLowerCase(); }).filter(Boolean)
-                  : [];
-                notifySyncGuard();
-                render();
-              } else {
-                fb.db.collection('tcp_config').doc('admins').get().then(function (oldSnap) {
-                  if (oldSnap.exists) {
-                    var od = oldSnap.data() || {};
-                    state.primaryAdmin = String(od.primaryAdmin || '').trim().toLowerCase();
-                    state.admins = Array.isArray(od.admins)
-                      ? od.admins.map(function (e) { return String(e).trim().toLowerCase(); }).filter(Boolean)
-                      : [];
-                    notifySyncGuard();
-                    render();
-                  }
-                }).catch(function () {});
-              }
-            },
-            function () {}
-          );
-
-          // 2. Teams Listener (tcp_cricket/teams)
-          fb.db.collection('tcp_cricket').doc('teams').onSnapshot(
-            function (snap) {
-              if (snap.metadata && snap.metadata.hasPendingWrites) return;
-              if (snap.exists) {
-                var d = snap.data() || {};
-                if (Array.isArray(d.teams)) {
-                  state.teams = d.teams;
-                  saveLocalTeams();
-                  render();
-                }
-              }
-            },
-            function () {}
-          );
-
-          // 3. Matches State Listener (tcp_cricket/state) — recoverable on network blip
+          attachAdminsListener();
+          attachTeamsListener();
           ensureStateListener();
-
           notifySyncGuard();
         } catch (err) {
+          fb.enabled = false;
           state.mode = 'local';
           setSyncState('local');
           render();
@@ -1663,6 +1909,8 @@
           oversLog: [],
           currentOverBalls: [],
           currentOverRuns: 0,
+          currentOverBowlerRuns: 0,
+          freeHit: false,
           partnershipRuns: 0,
           partnershipBalls: 0,
           history: []
@@ -1680,7 +1928,6 @@
         var sqA = addUniquePlayers(opts.playersA || [], []).list;
         var sqB = addUniquePlayers(opts.playersB || [], []).list;
 
-        // Guarantee openers are in their respective squads
         if (batFirstSide === 'A') {
           sqA = addUniquePlayers(sqA, [opts.striker, opts.nonStriker]).list;
           sqB = addUniquePlayers(sqB, [opts.bowler]).list;
@@ -1691,6 +1938,10 @@
 
         var secondOpeners = bowlFirstSide === 'A' ? sqA : sqB;
         var secondBowlers = batFirstSide === 'A' ? sqA : sqB;
+        var wLimit = Math.max(1, Number(opts.wicketsLimit) || 10);
+        if (opts.lastBatterStands) {
+          wLimit = Math.max(wLimit, Math.max(sqA.length, sqB.length, 2));
+        }
 
         return normalizeMatch({
           id: uid('m'),
@@ -1698,7 +1949,12 @@
           venue: opts.venue || 'Tamarind Ground',
           date: opts.date || todayStr(),
           oversLimit: Math.max(1, Number(opts.oversLimit) || 10),
-          wicketsLimit: Math.max(1, Number(opts.wicketsLimit) || 10),
+          wicketsLimit: wLimit,
+          maxOversPerBowler: Math.max(0, Number(opts.maxOversPerBowler) || 0),
+          powerplayOvers: Math.max(0, Number(opts.powerplayOvers) || 0),
+          lastBatterStands: Boolean(opts.lastBatterStands),
+          isSuperOver: Boolean(opts.isSuperOver),
+          parentMatchId: opts.parentMatchId || null,
           teamA: teamA,
           teamB: teamB,
           squads: { A: sqA, B: sqB },
@@ -1809,6 +2065,10 @@
       function scoreBall(type, runsVal, wicketInfo) {
         var m = getActiveMatch();
         if (!m || m.status !== 'live' || !isAdmin()) return;
+        if (isLockedByOtherDevice()) {
+          showToast('Another admin is scoring live — tap Take Over first', true);
+          return;
+        }
         var inn = m.innings[m.currentInnings];
         pushUndoSnapshot(inn);
 
@@ -1818,6 +2078,10 @@
         var legal = true;
         var label = String(r);
         var wLimit = m.wicketsLimit || 10;
+        var clearFreeHit = false;
+        var skipEndOfOverRotation = false;
+
+        if (typeof inn.currentOverBowlerRuns !== 'number') inn.currentOverBowlerRuns = 0;
 
         if (type === 'run') {
           inn.runs += r;
@@ -1829,6 +2093,8 @@
           inn.partnershipRuns += r;
           inn.partnershipBalls += 1;
           inn.currentOverRuns += r;
+          inn.currentOverBowlerRuns += r;
+          if (inn.freeHit) clearFreeHit = true;
         } else if (type === 'wd') {
           legal = false;
           var wTot = 1 + r;
@@ -1837,18 +2103,23 @@
           bowler.runs += wTot;
           inn.partnershipRuns += wTot;
           inn.currentOverRuns += wTot;
+          inn.currentOverBowlerRuns += wTot;
           label = r > 0 ? 'Wd+' + r : 'Wd';
+          // Free hit carries over on wide
         } else if (type === 'nb') {
           legal = false;
           var nTot = 1 + r;
           inn.runs += nTot;
           inn.extras.nb += 1;
           striker.runs += r;
+          striker.balls += 1; // ICC Law: no-ball counts as a ball faced by the batter
           if (r === 4) striker.fours += 1;
           if (r === 6) striker.sixes += 1;
           bowler.runs += nTot;
           inn.partnershipRuns += nTot;
           inn.currentOverRuns += nTot;
+          inn.currentOverBowlerRuns += nTot;
+          inn.freeHit = true;
           label = r > 0 ? 'Nb+' + r : 'Nb';
         } else if (type === 'b' || type === 'lb') {
           inn.runs += r;
@@ -1857,36 +2128,96 @@
           inn.partnershipRuns += r;
           inn.partnershipBalls += 1;
           inn.currentOverRuns += r;
+          // Byes & leg-byes do NOT count against bowler's runs or maiden over
+          if (inn.freeHit) clearFreeHit = true;
           label = r + type.toUpperCase();
         } else if (type === 'wicket') {
-          var isRetired = wicketInfo.kind === 'Retired Hurt';
-          var outIdx = wicketInfo.outRole === 'nonstriker' ? inn.nonStrikerIdx : inn.strikerIdx;
+          var wi = wicketInfo || {};
+          var kind = wi.kind || 'Bowled';
+          var deliveryType = wi.deliveryType || 'legal';
+          var isRetiredHurt = kind === 'Retired Hurt';
+          var isRetiredOut = kind === 'Retired Out';
+          var isBowlerWicket = ['Bowled', 'Caught', 'LBW', 'Stumped', 'Hit Wicket'].indexOf(kind) >= 0;
+
+          if (inn.freeHit && isBowlerWicket && deliveryType !== 'nb') {
+            inn.history.pop();
+            showToast('Free Hit! Only Run Out, Obstructing, or Retired allowed.', true);
+            return;
+          }
+
+          var outIdx = wi.outRole === 'nonstriker' ? inn.nonStrikerIdx : inn.strikerIdx;
           var outBatter = inn.batters[outIdx];
-          if (isRetired) {
+          if (isRetiredHurt) {
             legal = false;
             outBatter.out = true;
             outBatter.retiredHurt = true;
             outBatter.dismissal = 'retired hurt';
             label = 'RH';
-          } else {
-            inn.runs += r;
-            striker.runs += r;
-            striker.balls += 1;
-            bowler.runs += r;
-            inn.wickets += 1;
-            if (wicketInfo.kind !== 'Run Out') bowler.wickets += 1;
+          } else if (isRetiredOut) {
+            legal = false;
             outBatter.out = true;
-            outBatter.dismissal = wicketInfo.dismissalText || wicketInfo.kind;
-            inn.fow.push(inn.runs + '/' + inn.wickets + ' (' + fmtOvers(inn.balls + 1) + ', ' + outBatter.name + ')');
+            outBatter.retiredHurt = false;
+            outBatter.retiredOut = true;
+            outBatter.dismissal = 'retired out';
+            inn.wickets += 1;
+            inn.fow.push(inn.runs + '/' + inn.wickets + ' (' + fmtOvers(inn.balls) + ', ' + outBatter.name + ')');
             inn.partnershipRuns = 0;
             inn.partnershipBalls = 0;
-            inn.currentOverRuns += r;
-            label = r > 0 ? 'W+' + r : 'W';
+            label = 'RO';
+          } else {
+            // Delivery extras (Run Out / Stumping on Wide, No-Ball, Bye, Leg-Bye)
+            if (deliveryType === 'wd') {
+              legal = false;
+              var wdW = 1 + r;
+              inn.runs += wdW;
+              inn.extras.wd += wdW;
+              bowler.runs += wdW;
+              inn.currentOverRuns += wdW;
+              inn.currentOverBowlerRuns += wdW;
+              label = r > 0 ? 'Wd+W+' + r : 'Wd+W';
+            } else if (deliveryType === 'nb') {
+              legal = false;
+              var nbW = 1 + r;
+              inn.runs += nbW;
+              inn.extras.nb += 1;
+              striker.runs += r;
+              striker.balls += 1;
+              bowler.runs += nbW;
+              inn.currentOverRuns += nbW;
+              inn.currentOverBowlerRuns += nbW;
+              inn.freeHit = true;
+              label = r > 0 ? 'Nb+W+' + r : 'Nb+W';
+            } else if (deliveryType === 'b' || deliveryType === 'lb') {
+              inn.runs += r;
+              inn.extras[deliveryType] += r;
+              striker.balls += 1;
+              inn.currentOverRuns += r;
+              if (inn.freeHit) clearFreeHit = true;
+              label = (r > 0 ? r + deliveryType.toUpperCase() + '+' : deliveryType.toUpperCase() + '+') + 'W';
+            } else {
+              inn.runs += r;
+              striker.runs += r;
+              striker.balls += 1;
+              bowler.runs += r;
+              inn.currentOverRuns += r;
+              inn.currentOverBowlerRuns += r;
+              if (inn.freeHit) clearFreeHit = true;
+              label = r > 0 ? 'W+' + r : 'W';
+            }
+
+            inn.wickets += 1;
+            if (isBowlerWicket && deliveryType !== 'nb') bowler.wickets += 1;
+            outBatter.out = true;
+            outBatter.dismissal = wi.dismissalText || kind;
+            var fowBalls = legal ? inn.balls + 1 : inn.balls;
+            inn.fow.push(inn.runs + '/' + inn.wickets + ' (' + fmtOvers(fowBalls) + ', ' + outBatter.name + ')');
+            inn.partnershipRuns = 0;
+            inn.partnershipBalls = 0;
           }
 
           // Bring in new batter if innings continues
-          if ((isRetired || inn.wickets < wLimit) && wicketInfo.newBatter) {
-            var newName = cleanName(wicketInfo.newBatter);
+          if ((isRetiredHurt || inn.wickets < wLimit) && wi.newBatter) {
+            var newName = cleanName(wi.newBatter);
             m.squads[inn.battingSide] = addUniquePlayers(m.squads[inn.battingSide], [newName]).list;
             var existingIdx = inn.batters.findIndex(function (b) { return b.name.toLowerCase() === newName.toLowerCase(); });
             var otherIdx = outIdx === inn.strikerIdx ? inn.nonStrikerIdx : inn.strikerIdx;
@@ -1903,17 +2234,31 @@
               if (outIdx === inn.strikerIdx) inn.strikerIdx = inn.batters.length - 1;
               else inn.nonStrikerIdx = inn.batters.length - 1;
             }
+          } else if (m.lastBatterStands && inn.wickets < wLimit) {
+            // Last Batter Stands: surviving batter keeps strike solo
+            var survIdx = outIdx === inn.strikerIdx ? inn.nonStrikerIdx : inn.strikerIdx;
+            inn.strikerIdx = survIdx;
+            inn.nonStrikerIdx = survIdx;
+            skipEndOfOverRotation = true;
+          }
+
+          // Optional run-out crossing swap
+          if (wi.crossed && !isRetiredHurt && inn.strikerIdx !== inn.nonStrikerIdx) {
+            var tCross = inn.strikerIdx;
+            inn.strikerIdx = inn.nonStrikerIdx;
+            inn.nonStrikerIdx = tCross;
           }
         }
 
+        if (clearFreeHit) inn.freeHit = false;
         if (label !== 'RH') inn.currentOverBalls.push(label);
         if (legal) {
           inn.balls += 1;
           bowler.balls += 1;
         }
 
-        // Rotate strike on odd runs
-        if (r % 2 === 1 && type !== 'wicket') {
+        // Rotate strike on odd runs (unless wicket handled crossing explicitly)
+        if (r % 2 === 1 && type !== 'wicket' && inn.strikerIdx !== inn.nonStrikerIdx) {
           var tmp = inn.strikerIdx;
           inn.strikerIdx = inn.nonStrikerIdx;
           inn.nonStrikerIdx = tmp;
@@ -1922,7 +2267,7 @@
         var overEnded = false;
         if (legal && inn.balls % 6 === 0) {
           overEnded = true;
-          if (inn.currentOverRuns === 0) bowler.maidens += 1;
+          if (inn.currentOverBowlerRuns === 0) bowler.maidens += 1;
           inn.oversLog.unshift({
             over: Math.floor(inn.balls / 6),
             bowler: bowler.name,
@@ -1932,9 +2277,12 @@
           inn.lastOverBowler = bowler.name;
           inn.currentOverBalls = [];
           inn.currentOverRuns = 0;
-          var tmp2 = inn.strikerIdx;
-          inn.strikerIdx = inn.nonStrikerIdx;
-          inn.nonStrikerIdx = tmp2;
+          inn.currentOverBowlerRuns = 0;
+          if (!skipEndOfOverRotation && inn.strikerIdx !== inn.nonStrikerIdx) {
+            var tmp2 = inn.strikerIdx;
+            inn.strikerIdx = inn.nonStrikerIdx;
+            inn.nonStrikerIdx = tmp2;
+          }
         }
 
         var maxBalls = m.oversLimit * 6;
@@ -1966,7 +2314,17 @@
       function undoLastBall() {
         var m = getActiveMatch();
         if (!m || !isAdmin()) return;
+        if (isLockedByOtherDevice()) {
+          showToast('Another admin is scoring live — tap Take Over first', true);
+          return;
+        }
         var inn = m.innings[m.currentInnings];
+        // Allow undoing back into 1st innings when 2nd innings has 0 balls bowled
+        if ((!inn.history || !inn.history.length) && m.currentInnings === 1 && inn.balls === 0 && m.innings[0].history && m.innings[0].history.length) {
+          m.currentInnings = 0;
+          m.target = null;
+          inn = m.innings[0];
+        }
         if (!inn.history || !inn.history.length) {
           showToast('Nothing to undo', true);
           return;
@@ -1976,9 +2334,39 @@
         m.innings[m.currentInnings] = prev;
         m.status = 'live';
         m.result = '';
+        if (m.currentInnings === 0) m.target = null;
         persistState();
         render();
         showToast('Last ball undone');
+      }
+
+      function createSuperOverMatch(parentMatch) {
+        if (!parentMatch) return null;
+        var i1 = parentMatch.innings[0];
+        var i2 = parentMatch.innings[1];
+        // ICC rule: team that batted 2nd bats first in the Super Over
+        var batFirstSide = i2.battingSide || 'B';
+        var bowlFirstSide = batFirstSide === 'A' ? 'B' : 'A';
+        var batSq = (parentMatch.squads && parentMatch.squads[batFirstSide]) || [];
+        var bowlSq = (parentMatch.squads && parentMatch.squads[bowlFirstSide]) || [];
+        return createNewMatch({
+          title: (parentMatch.title || 'TCP Match') + ' — Super Over',
+          venue: parentMatch.venue || 'Tamarind Ground',
+          date: parentMatch.date || todayStr(),
+          oversLimit: 1,
+          wicketsLimit: 2,
+          teamA: parentMatch.teamA,
+          teamB: parentMatch.teamB,
+          playersA: parentMatch.squads.A.slice(),
+          playersB: parentMatch.squads.B.slice(),
+          tossWinner: batFirstSide,
+          tossDecision: 'bat',
+          striker: batSq[0] || 'Opener 1',
+          nonStriker: batSq[1] || 'Opener 2',
+          bowler: bowlSq[0] || 'Bowler 1',
+          isSuperOver: true,
+          parentMatchId: parentMatch.id
+        });
       }
 
       /* Replace player name in free text without corrupting partial matches (e.g. "Sai" inside "Sairam") */
@@ -2068,6 +2456,13 @@
           topBowl.forEach(function (bw) {
             lines.push('• ' + bw.name + ': *' + bw.wickets + '/' + bw.runs + '* (' + fmtOvers(bw.balls) + ' ov)');
           });
+        }
+        if (m.status === 'completed' && window.__TCP_STATS_API__ && typeof window.__TCP_STATS_API__.computeMatchMvp === 'function') {
+          var mvp = window.__TCP_STATS_API__.computeMatchMvp(m);
+          if (mvp && mvp.name) {
+            lines.push('');
+            lines.push('🏅 *Player of the Match:* ' + mvp.name + ' (' + mvp.summary + ')');
+          }
         }
         lines.push('');
         lines.push('_Scored live on Tamarind Cricket Players (TCP)_');
@@ -2345,7 +2740,14 @@
           var need = Math.max(0, target - inn.runs);
           var rem = Math.max(0, (m.oversLimit * 6) - inn.balls);
           chaseHtml = '<span class="target-pill">Target ' + target + ' • Need ' + need + ' in ' + rem + 'b (RRR ' + calcRR(need, rem) + ')</span>';
+        } else if (m.currentInnings === 0 && m.status === 'live' && inn.balls > 0) {
+          var proj = Math.round((inn.runs / inn.balls) * (m.oversLimit * 6));
+          chaseHtml = '<span class="target-pill">Projected @ CRR: ' + proj + '</span>';
         }
+
+        var isPowerplay = m.powerplayOvers > 0 && m.status === 'live' && Math.floor(inn.balls / 6) < m.powerplayOvers;
+        var ppBadge = isPowerplay ? '<span class="pp-pill">PP ' + (Math.floor(inn.balls / 6) + 1) + '/' + m.powerplayOvers + '</span>' : '';
+        var freeHitBadge = (inn.freeHit && m.status === 'live') ? '<span class="free-hit-pill">FREE HIT</span>' : '';
 
         var breakBanner = '';
         if (m.status === 'break') {
@@ -2366,6 +2768,7 @@
 
         var completedBanner = '';
         if (m.status === 'completed') {
+          var isTiedMatch = /tied/i.test(String(m.result || computeResult(m)));
           completedBanner =
             '<div class="banner banner-emerald">' +
               '<div>' +
@@ -2374,11 +2777,16 @@
               '</div>' +
               '<div class="row-wrap">' +
                 '<button type="button" class="btn btn-xs btn-wa" data-action="open-share" data-id="' + m.id + '">Share WA</button>' +
+                (admin && isTiedMatch ? '<button type="button" class="btn btn-xs btn-primary" data-action="start-super-over" data-id="' + m.id + '">Play Super Over</button>' : '') +
                 (admin && inn.history && inn.history.length ? '<button type="button" class="btn btn-xs btn-subtle" data-action="undo">↩ Undo</button>' : '') +
-                (admin ? '<button type="button" class="btn btn-xs btn-subtle" data-action="open-edit" data-id="' + m.id + '">Edit / Reopen</button>' : '') +
+                (admin ? '<button type="button" class="btn btn-xs btn-subtle" data-action="open-edit" data-role-guard="super" data-id="' + m.id + '">Edit / Reopen</button>' : '') +
               '</div>' +
             '</div>';
         }
+
+        var exParts = ['wd ' + inn.extras.wd, 'nb ' + inn.extras.nb];
+        if (inn.extras.b) exParts.push('b ' + inn.extras.b);
+        if (inn.extras.lb) exParts.push('lb ' + inn.extras.lb);
 
         var keypadHtml = '';
         if (admin && m.status === 'live') {
@@ -2428,12 +2836,12 @@
         return (
           '<div class="stack">' +
             previewBanner + claimBanner +
-            (!admin && !state.previewViewer ? '<div class="banner banner-sky"><span class="text-xs font-bold">Viewer Mode (Read-Only) — Scores & squads update automatically in real time.</span></div>' : '') +
+            (!admin && !state.previewViewer ? '<div class="banner banner-sky"><span class="text-xs font-bold">' + (state.cloudError ? 'Offline — Showing cached scores. Tap Refresh when back online.' : 'Viewer Mode (Read-Only) — Scores & squads update automatically in real time.') + '</span></div>' : '') +
             '<div class="scoreboard">' +
               '<div class="sb-top">' +
                 '<div class="sb-match-title">' + esc(m.title) + ' • ' + esc(m.venue) + '</div>' +
                 '<div class="row">' +
-                  statusBadge +
+                  freeHitBadge + ppBadge + statusBadge +
                   '<button type="button" class="sb-ghost-btn" data-action="open-share" data-id="' + m.id + '"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"></path><polyline points="16 6 12 2 8 6"></polyline><line x1="12" y1="2" x2="12" y2="15"></line></svg>Share</button>' +
                   (admin ? '<button type="button" class="sb-ghost-btn" data-action="open-edit" data-id="' + m.id + '">Edit</button>' : '') +
                 '</div>' +
@@ -2467,7 +2875,7 @@
               '</div>' +
               '<div class="info-pill">' +
                 '<span class="info-pill-label">Extras</span>' +
-                '<span class="info-pill-val">' + exTot + ' <span>(wd ' + inn.extras.wd + ', nb ' + inn.extras.nb + ')</span></span>' +
+                '<span class="info-pill-val">' + exTot + ' <span>(' + exParts.join(', ') + ')</span></span>' +
               '</div>' +
             '</div>' +
             '<div class="card">' +
@@ -2656,6 +3064,7 @@
             (inn.fow.length
               ? '<div class="card card-pad"><div class="card-header-title" style="margin-bottom:6px;">Fall of Wickets</div><div class="text-xs muted">' + inn.fow.map(esc).join(' • ') + '</div></div>'
               : '') +
+            renderOverChartsHtml(m, inn) +
             (inn.oversLog.length
               ? '<div class="card"><div class="card-header"><span class="card-header-title">Over-by-Over Ball Log</span></div><div class="card-pad stack-sm">' +
                   inn.oversLog.map(function (o) {
@@ -2669,6 +3078,92 @@
               : '') +
           '</div>'
         );
+      }
+
+      function renderOverChartsHtml(m, inn) {
+        function seriesFor(targetInn) {
+          var overs = (targetInn && Array.isArray(targetInn.oversLog)) ? targetInn.oversLog.slice().reverse() : [];
+          var pts = [];
+          var cum = 0;
+          overs.forEach(function (o, i) {
+            var r = Number(o.runs) || 0;
+            cum += r;
+            var wkts = Array.isArray(o.balls) ? o.balls.filter(function (b) { return /(^W|\+W|^RO$)/.test(String(b)); }).length : 0;
+            pts.push({ over: Number(o.over) || (i + 1), runs: r, cum: cum, wkts: wkts });
+          });
+          return pts;
+        }
+        var curSeries = seriesFor(inn);
+        var s1 = seriesFor(m.innings[0]);
+        var s2 = seriesFor(m.innings[1]);
+        if (!curSeries.length && !s1.length && !s2.length) return '';
+
+        var W = 320, H = 128, padL = 26, padR = 10, padT = 14, padB = 20;
+        var plotW = W - padL - padR, plotH = H - padT - padB;
+        var manhattanHtml = '';
+        if (curSeries.length) {
+          var maxR = Math.max(6, Math.max.apply(null, curSeries.map(function (p) { return p.runs; })));
+          var bw = Math.max(6, Math.min(26, (plotW / curSeries.length) - 4));
+          var gap = (plotW - bw * curSeries.length) / Math.max(1, curSeries.length);
+          var bars = curSeries.map(function (p, i) {
+            var x = padL + i * (bw + gap) + gap / 2;
+            var bh = Math.max(2, (p.runs / maxR) * plotH);
+            var y = padT + plotH - bh;
+            var wDots = '';
+            for (var wi = 0; wi < p.wkts; wi++) {
+              wDots += '<circle cx="' + (x + bw / 2).toFixed(1) + '" cy="' + Math.max(6, y - 5 - wi * 7).toFixed(1) + '" r="3" fill="#e11d48" />';
+            }
+            return '<rect x="' + x.toFixed(1) + '" y="' + y.toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + bh.toFixed(1) + '" rx="3" fill="#10b981" opacity="0.88" />' +
+              wDots +
+              '<text x="' + (x + bw / 2).toFixed(1) + '" y="' + (H - 5) + '" text-anchor="middle" fill="#94a3b8" font-size="8.5" font-weight="700">' + p.over + '</text>';
+          }).join('');
+          manhattanHtml =
+            '<div class="card card-pad">' +
+              '<div class="card-header-title" style="margin-bottom:6px;">Manhattan — Runs per Over (' + esc(inn.battingTeam) + ')</div>' +
+              '<svg class="chart-svg" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Manhattan runs per over chart">' +
+                '<line x1="' + padL + '" y1="' + (padT + plotH) + '" x2="' + (W - padR) + '" y2="' + (padT + plotH) + '" stroke="rgba(148,163,184,0.35)" />' +
+                '<text x="' + (padL - 4) + '" y="' + (padT + 4) + '" text-anchor="end" fill="#94a3b8" font-size="8.5">' + maxR + '</text>' +
+                '<text x="' + (padL - 4) + '" y="' + (padT + plotH) + '" text-anchor="end" fill="#94a3b8" font-size="8.5">0</text>' +
+                bars +
+              '</svg>' +
+              '<div class="chart-legend"><span><span class="chart-legend-dot" style="background:#10b981;"></span>Runs</span><span><span class="chart-legend-dot" style="background:#e11d48;"></span>Wicket</span></div>' +
+            '</div>';
+        }
+
+        var wormHtml = '';
+        if (s1.length || s2.length) {
+          var maxOv = Math.max(1, s1.length ? s1[s1.length - 1].over : 1, s2.length ? s2[s2.length - 1].over : 1);
+          var maxCum = Math.max(10, s1.length ? s1[s1.length - 1].cum : 0, s2.length ? s2[s2.length - 1].cum : 0);
+          function toPath(series) {
+            if (!series.length) return '';
+            var d = 'M ' + padL.toFixed(1) + ' ' + (padT + plotH).toFixed(1);
+            series.forEach(function (p) {
+              var x = padL + (p.over / maxOv) * plotW;
+              var y = padT + plotH - (p.cum / maxCum) * plotH;
+              d += ' L ' + x.toFixed(1) + ' ' + y.toFixed(1);
+            });
+            return d;
+          }
+          var p1 = toPath(s1), p2 = toPath(s2);
+          wormHtml =
+            '<div class="card card-pad">' +
+              '<div class="card-header-title" style="margin-bottom:6px;">Worm — Cumulative Run Comparison</div>' +
+              '<svg class="chart-svg" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Worm cumulative runs chart">' +
+                '<line x1="' + padL + '" y1="' + (padT + plotH) + '" x2="' + (W - padR) + '" y2="' + (padT + plotH) + '" stroke="rgba(148,163,184,0.35)" />' +
+                '<line x1="' + padL + '" y1="' + padT + '" x2="' + padL + '" y2="' + (padT + plotH) + '" stroke="rgba(148,163,184,0.25)" />' +
+                '<text x="' + (padL - 4) + '" y="' + (padT + 4) + '" text-anchor="end" fill="#94a3b8" font-size="8.5">' + maxCum + '</text>' +
+                '<text x="' + (padL - 4) + '" y="' + (padT + plotH) + '" text-anchor="end" fill="#94a3b8" font-size="8.5">0</text>' +
+                '<text x="' + (W - padR) + '" y="' + (H - 5) + '" text-anchor="end" fill="#94a3b8" font-size="8.5">Ov ' + maxOv + '</text>' +
+                (p1 ? '<path d="' + p1 + '" fill="none" stroke="#10b981" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" />' : '') +
+                (p2 ? '<path d="' + p2 + '" fill="none" stroke="#38bdf8" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" />' : '') +
+              '</svg>' +
+              '<div class="chart-legend">' +
+                '<span><span class="chart-legend-dot" style="background:#10b981;"></span>' + esc(m.innings[0].battingTeam) + '</span>' +
+                (s2.length ? '<span><span class="chart-legend-dot" style="background:#38bdf8;"></span>' + esc(m.innings[1].battingTeam) + '</span>' : '') +
+              '</div>' +
+            '</div>';
+        }
+        return manhattanHtml + wormHtml;
       }
 
       /* Match History View */
@@ -2903,6 +3398,20 @@
                 '</div>' +
               '</div>' +
               '<div class="form-grid-2">' +
+                '<div>' +
+                  '<label class="field-label">Max Overs / Bowler (0 = Unlimited)</label>' +
+                  '<input type="number" min="0" max="20" class="field-input field-input-sm" data-setup-field="maxOversPerBowler" value="' + (Number(s.maxOversPerBowler) || 0) + '" />' +
+                '</div>' +
+                '<div>' +
+                  '<label class="field-label">Powerplay Overs (0 = None)</label>' +
+                  '<input type="number" min="0" max="20" class="field-input field-input-sm" data-setup-field="powerplayOvers" value="' + (Number(s.powerplayOvers) || 0) + '" />' +
+                '</div>' +
+              '</div>' +
+              '<label class="checkbox-row">' +
+                '<input type="checkbox" data-setup-check="lastBatterStands" ' + (s.lastBatterStands ? 'checked' : '') + ' />' +
+                '<span>Last Batter Stands (final remaining batter can continue solo)</span>' +
+              '</label>' +
+              '<div class="form-grid-2">' +
                 '<div><label class="field-label">Toss Winner</label>' +
                   '<select class="field-select field-input-sm" data-setup-field="tossWinner">' +
                     '<option value="A" ' + (s.tossWinner === 'A' ? 'selected' : '') + '>' + esc(s.teamA || 'Team A') + '</option>' +
@@ -3067,6 +3576,10 @@
       function openWicketModal() {
         var m = getActiveMatch();
         if (!m || !isAdmin()) return;
+        if (isLockedByOtherDevice()) {
+          showToast('Another admin is scoring live — tap Take Over first', true);
+          return;
+        }
         var inn = m.innings[m.currentInnings];
         var sq = getInningsSquads(m, m.currentInnings);
         var ytb = getYetToBatPlayers(m, m.currentInnings);
@@ -3075,20 +3588,24 @@
         var striker = inn.batters[inn.strikerIdx] || { name: 'Striker' };
         var nonStriker = inn.batters[inn.nonStrikerIdx] || { name: 'Non-Striker' };
         var isLastWicket = (inn.wickets + 1) >= (m.wicketsLimit || 10);
+        var fh = Boolean(inn.freeHit);
 
         openModal(
-          '<div class="modal-head"><span class="font-extrabold text-rose">Wicket Fell!</span><button type="button" class="icon-btn" data-action="close-modal">✕</button></div>' +
+          '<div class="modal-head"><span class="font-extrabold text-rose">' + (fh ? 'Wicket on Free Hit!' : 'Wicket Fell!') + '</span><button type="button" class="icon-btn" data-action="close-modal" aria-label="Close">✕</button></div>' +
           '<form id="wicket-form" class="modal-scroll stack-sm">' +
+            (fh ? '<div class="banner banner-amber"><div class="text-xs font-bold">FREE HIT — Only Run Out, Obstructing the Field, or Retired allowed.</div></div>' : '') +
             '<div class="form-grid-2">' +
               '<div><label class="field-label">Dismissal Type</label>' +
                 '<select id="wkt-kind" name="kind" class="field-select field-input-sm">' +
-                  '<option value="Bowled">Bowled</option>' +
-                  '<option value="Caught">Caught</option>' +
-                  '<option value="LBW">LBW</option>' +
-                  '<option value="Run Out">Run Out</option>' +
-                  '<option value="Stumped">Stumped</option>' +
-                  '<option value="Hit Wicket">Hit Wicket</option>' +
-                  '<option value="Retired Hurt">Retired Hurt</option>' +
+                  '<option value="Bowled"' + (fh ? ' disabled' : '') + '>Bowled</option>' +
+                  '<option value="Caught"' + (fh ? ' disabled' : '') + '>Caught</option>' +
+                  '<option value="LBW"' + (fh ? ' disabled' : '') + '>LBW</option>' +
+                  '<option value="Run Out"' + (fh ? ' selected' : '') + '>Run Out</option>' +
+                  '<option value="Stumped"' + (fh ? ' disabled' : '') + '>Stumped</option>' +
+                  '<option value="Hit Wicket"' + (fh ? ' disabled' : '') + '>Hit Wicket</option>' +
+                  '<option value="Obstructing the Field">Obstructing the Field</option>' +
+                  '<option value="Retired Out">Retired Out (Wicket)</option>' +
+                  '<option value="Retired Hurt">Retired Hurt (Not Out)</option>' +
                 '</select>' +
               '</div>' +
               '<div><label class="field-label">Who is Out?</label>' +
@@ -3098,7 +3615,19 @@
                 '</select>' +
               '</div>' +
             '</div>' +
-            '<div id="wkt-fielder-wrap" class="hidden squad-box">' +
+            '<div class="form-grid-2">' +
+              '<div><label class="field-label">Delivery Type</label>' +
+                '<select id="wkt-delivery" name="deliveryType" class="field-select field-input-sm">' +
+                  '<option value="legal">Legal Ball</option>' +
+                  '<option value="wd">Wide Ball</option>' +
+                  '<option value="nb">No Ball</option>' +
+                  '<option value="b">Bye</option>' +
+                  '<option value="lb">Leg Bye</option>' +
+                '</select>' +
+              '</div>' +
+              '<div><label class="field-label">Runs Scored on Ball</label><input name="runs" type="number" min="0" max="6" value="0" class="field-input field-input-sm" /></div>' +
+            '</div>' +
+            '<div id="wkt-fielder-wrap" class="' + (fh ? '' : 'hidden ') + 'squad-box">' +
               '<label class="mini-label">Fielder (' + esc(inn.bowlingTeam) + ')</label>' +
               '<select id="wkt-fielder" name="fielder" class="field-select field-input-sm">' +
                 '<option value="">Select Fielder...</option>' +
@@ -3109,7 +3638,10 @@
                 '<button type="button" class="btn btn-xs btn-sky-soft" data-action="wkt-add-fielder">+ Add</button>' +
               '</div>' +
             '</div>' +
-            '<div><label class="field-label">Runs Scored on Ball (e.g. Run Out)</label><input name="runs" type="number" min="0" max="6" value="0" class="field-input field-input-sm" /></div>' +
+            '<label id="wkt-crossed-wrap" class="checkbox-row' + (fh ? '' : ' hidden') + '">' +
+              '<input type="checkbox" name="crossed" id="wkt-crossed" />' +
+              '<span>Batters crossed before dismissal (swap strike)</span>' +
+            '</label>' +
             '<div id="wkt-newbat-wrap" class="squad-box">' +
               '<label class="mini-label">Next Batter — Yet to Bat (' + esc(inn.battingTeam) + ')' + (isLastWicket ? ' (Optional — Last Wicket)' : '') + '</label>' +
               '<select id="wkt-new-batter" name="newBatter" class="field-select field-input-sm">' +
@@ -3131,8 +3663,13 @@
       function openBowlerModal(isEndOfOver) {
         var m = getActiveMatch();
         if (!m || !isAdmin()) return;
+        if (isLockedByOtherDevice()) {
+          showToast('Another admin is scoring live — tap Take Over first', true);
+          return;
+        }
         var inn = m.innings[m.currentInnings];
         var sq = getInningsSquads(m, m.currentInnings);
+        var maxOv = Number(m.maxOversPerBowler) || 0;
 
         var bowlerMap = {};
         inn.bowlers.forEach(function (bw) { bowlerMap[bw.name.toLowerCase()] = bw; });
@@ -3141,16 +3678,20 @@
           var bw = bowlerMap[name.toLowerCase()];
           var fig = bw ? (fmtOvers(bw.balls) + '-' + bw.maidens + '-' + bw.runs + '-' + bw.wickets) : '0.0-0-0-0';
           var wasLast = inn.lastOverBowler && inn.lastOverBowler.toLowerCase() === name.toLowerCase();
-          return '<button type="button" class="bowler-pick-btn" data-action="pick-squad-bowler" data-name="' + esc(name) + '">' +
+          var maxedOut = maxOv > 0 && bw && bw.balls >= maxOv * 6;
+          var badgeHtml = maxedOut
+            ? '<span class="badge badge-out">Max ' + maxOv + ' ov</span>'
+            : (wasLast ? '<span class="badge badge-break">Bowled last over</span>' : '<span class="badge badge-live">Select</span>');
+          return '<button type="button" class="bowler-pick-btn" data-action="pick-squad-bowler" data-name="' + esc(name) + '"' + (maxedOut ? ' data-maxed="1"' : '') + '>' +
             '<div><div class="font-bold text-sm">' + esc(name) + '</div><div class="text-xs muted">' + fig + '</div></div>' +
-            (wasLast ? '<span class="badge badge-break">Bowled last over</span>' : '<span class="badge badge-live">Select</span>') +
+            badgeHtml +
           '</button>';
         }).join('');
 
         openModal(
-          '<div class="modal-head"><span class="font-extrabold">' + (isEndOfOver ? 'End of Over — Pick Next Bowler' : 'Change Bowler') + '</span><button type="button" class="icon-btn" data-action="close-modal">✕</button></div>' +
+          '<div class="modal-head"><span class="font-extrabold">' + (isEndOfOver ? 'End of Over — Pick Next Bowler' : 'Change Bowler') + '</span><button type="button" class="icon-btn" data-action="close-modal" aria-label="Close">✕</button></div>' +
           '<div class="modal-scroll stack-sm">' +
-            '<div class="text-xs muted">Select from <strong>' + esc(inn.bowlingTeam) + '</strong> squad:</div>' +
+            '<div class="text-xs muted">Select from <strong>' + esc(inn.bowlingTeam) + '</strong> squad' + (maxOv > 0 ? ' (limit: ' + maxOv + ' ov/bowler)' : '') + ':</div>' +
             listHtml +
             '<form id="late-bowler-form" class="row" style="margin-top:6px;">' +
               '<input id="late-bowler-name" class="field-input field-input-sm" placeholder="+ Add late player to bowling squad..." required />' +
@@ -3404,9 +3945,15 @@
         if (action === 'nav') {
           var ms = document.getElementById('more-sheet-backdrop');
           if (ms) ms.classList.remove('open');
+          closeAllExternalViews(null);
+          var mainNav = document.getElementById('app-main');
+          if (mainNav) mainNav.style.display = '';
           state.currentTab = btn.dataset.tab;
           if (state.currentTab === 'setup' && !state.setup) initSetupDraft();
           render();
+          if (typeof syncWakeLockUI === 'function') syncWakeLockUI();
+        } else if (action === 'toggle-wake-lock') {
+          if (typeof toggleWakeLock === 'function') await toggleWakeLock();
         } else if (action === 'open-more') {
           var msOpen = document.getElementById('more-sheet-backdrop');
           if (msOpen) msOpen.classList.add('open');
@@ -3652,6 +4199,7 @@
         } else if (action === 'swap-strike') {
           var sm = getActiveMatch();
           if (!sm || !isAdmin()) return;
+          if (isLockedByOtherDevice()) { showToast('Another admin is scoring live — tap Take Over first', true); return; }
           var sinn = sm.innings[sm.currentInnings];
           var tmp = sinn.strikerIdx; sinn.strikerIdx = sinn.nonStrikerIdx; sinn.nonStrikerIdx = tmp;
           await persistState();
@@ -3661,8 +4209,12 @@
         } else if (action === 'pick-squad-bowler') {
           var pm = getActiveMatch();
           if (!pm || !isAdmin()) return;
+          if (isLockedByOtherDevice()) { showToast('Another admin is scoring live — tap Take Over first', true); return; }
           var pinn = pm.innings[pm.currentInnings];
           var chosen = btn.dataset.name;
+          if (btn.dataset.maxed === '1') {
+            showToast(chosen + ' already bowled max ' + pm.maxOversPerBowler + ' overs', true);
+          }
           var bIdx = pinn.bowlers.findIndex(function (bw) { return bw.name.toLowerCase() === chosen.toLowerCase(); });
           if (bIdx < 0) {
             pinn.bowlers.push({ name: chosen, balls: 0, maidens: 0, runs: 0, wickets: 0 });
@@ -3672,6 +4224,20 @@
           closeModal();
           await persistState();
           render();
+        } else if (action === 'start-super-over') {
+          var parentM = state.matches.find(function (x) { return x.id === btn.dataset.id; }) || getActiveMatch();
+          if (!parentM || !isAdmin()) return;
+          if (isLockedByOtherDevice()) { showToast('Another admin is scoring live — tap Take Over first', true); return; }
+          var soMatch = createSuperOverMatch(parentM);
+          if (soMatch) {
+            state.matches.unshift(soMatch);
+            state.activeMatchId = soMatch.id;
+            markMatchDirty(soMatch.id);
+            state.currentTab = 'live';
+            await persistState();
+            render();
+            showToast('Super Over started! (1 ov, 2 wkts)');
+          }
         } else if (action === 'open-end-inn1') {
           openEndInnings1Modal();
         } else if (action === 'open-start-inn2') {
@@ -3705,6 +4271,7 @@
         } else if (action === 'go-innings-break') {
           var bkm = getActiveMatch();
           if (!bkm || !isAdmin()) return;
+          if (isLockedByOtherDevice()) { showToast('Another admin is scoring live — tap Take Over first', true); return; }
           bkm.target = bkm.innings[0].runs + 1;
           bkm.status = 'break';
           closeModal();
@@ -3716,6 +4283,7 @@
         } else if (action === 'rename-player') {
           var rm = getActiveMatch();
           if (!rm || !isAdmin()) return;
+          if (isLockedByOtherDevice()) { showToast('Another admin is scoring live — tap Take Over first', true); return; }
           var rinn = rm.innings[rm.currentInnings];
           var role = btn.dataset.role;
           var cur = role === 'striker' ? rinn.batters[rinn.strikerIdx].name : (role === 'nonstriker' ? rinn.batters[rinn.nonStrikerIdx].name : rinn.bowlers[rinn.bowlerIdx].name);
@@ -3752,10 +4320,14 @@
             '</div>'
           );
         } else if (action === 'do-delete') {
+          if (!isAdmin() || isLockedByOtherDevice()) return;
           var idToDel = btn.dataset.id;
           state.matches = state.matches.filter(function (x) { return x.id !== idToDel; });
           if (state.activeMatchId === idToDel) state.activeMatchId = state.matches[0] ? state.matches[0].id : null;
           closeModal();
+          if (state.mode === 'cloud' && fb.enabled && fb.db && hasRealAdminRights()) {
+            fb.db.collection('tcp_cricket').doc('state').collection('matches').doc(idToDel).delete().catch(function () {});
+          }
           await persistState();
           render();
           showToast('Match deleted');
@@ -3893,6 +4465,15 @@
         if (el.id === 'wkt-kind') {
           var fw = document.getElementById('wkt-fielder-wrap');
           if (fw) fw.classList.toggle('hidden', ['Caught', 'Run Out', 'Stumped'].indexOf(el.value) < 0);
+          var cw = document.getElementById('wkt-crossed-wrap');
+          if (cw) cw.classList.toggle('hidden', el.value !== 'Run Out');
+          var nbw = document.getElementById('wkt-newbat-wrap');
+          if (nbw) {
+            var wmCur = getActiveMatch();
+            var wInnCur = wmCur ? wmCur.innings[wmCur.currentInnings] : null;
+            var isLastW = wInnCur && el.value !== 'Retired Hurt' && (wInnCur.wickets + 1) >= (wmCur.wicketsLimit || 10);
+            nbw.classList.toggle('hidden', Boolean(isLastW));
+          }
         } else if (el.dataset.setupLoadTeam) {
           var side = el.dataset.setupLoadTeam;
           var team = state.teams.find(function (t) { return t.id === el.value; });
@@ -3972,8 +4553,12 @@
         }
       });
 
-      /* Enter key support for quick player add inputs */
+      /* Escape closes topmost modal/sheet/overlay; Enter submits quick player add inputs */
       document.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape') {
+          if (closeTopMostOverlay()) e.preventDefault();
+          return;
+        }
         if (e.key !== 'Enter') return;
         var id = e.target.id;
         if (id === 'team-ed-add-input') {
@@ -3994,6 +4579,7 @@
         var form = e.target;
 
         if (form.id === 'new-match-form') {
+          if (isLockedByOtherDevice()) { showToast('Another admin is scoring live — tap Take Over first', true); return; }
           var s = state.setup;
           var striker = cleanName(s.striker) || 'Opener 1';
           var nonStriker = cleanName(s.nonStriker) || 'Opener 2';
@@ -4008,6 +4594,9 @@
             date: s.date || todayStr(),
             oversLimit: Number(s.oversLimit) || 10,
             wicketsLimit: Number(s.wicketsLimit) || 10,
+            maxOversPerBowler: Number(s.maxOversPerBowler) || 0,
+            powerplayOvers: Number(s.powerplayOvers) || 0,
+            lastBatterStands: Boolean(s.lastBatterStands),
             teamA: cleanName(s.teamA) || 'Team A',
             teamB: cleanName(s.teamB) || 'Team B',
             playersA: s.playersA,
@@ -4019,7 +4608,6 @@
             bowler: bowler
           });
 
-          // Optionally save/update squads to Saved Teams library
           if (s.saveToLibrary) {
             [{ name: nm.teamA, players: nm.squads.A }, { name: nm.teamB, players: nm.squads.B }].forEach(function (item) {
               if (!item.name || !item.players.length) return;
@@ -4032,6 +4620,7 @@
 
           state.matches.unshift(nm);
           state.activeMatchId = nm.id;
+          markMatchDirty(nm.id);
           state.setup = null;
           state.currentTab = 'live';
           await persistState();
@@ -4041,6 +4630,7 @@
           var fd2 = new FormData(form);
           var m2 = getActiveMatch();
           if (!m2 || !isAdmin()) return;
+          if (isLockedByOtherDevice()) { showToast('Another admin is scoring live — tap Take Over first', true); return; }
           var st2 = cleanName(fd2.get('striker')) || 'Opener 1';
           var ns2 = cleanName(fd2.get('nonStriker')) || 'Opener 2';
           var bw2 = cleanName(fd2.get('bowler')) || 'Bowler 1';
@@ -4058,6 +4648,8 @@
           ];
           i2.bowlers = [{ name: bw2, balls: 0, maidens: 0, runs: 0, wickets: 0 }];
           i2.strikerIdx = 0; i2.nonStrikerIdx = 1; i2.bowlerIdx = 0;
+          i2.freeHit = false;
+          i2.currentOverBowlerRuns = 0;
           closeModal();
           await persistState();
           render();
@@ -4066,6 +4658,7 @@
           var fdE = new FormData(form);
           var mE = getActiveMatch();
           if (!mE || !isAdmin()) return;
+          if (isLockedByOtherDevice()) { showToast('Another admin is scoring live — tap Take Over first', true); return; }
           var rType = fdE.get('resType');
           if (rType === 'auto') mE.result = computeResult(mE);
           else if (rType === 'tie') mE.result = 'Match Tied';
@@ -4076,13 +4669,18 @@
           await persistState();
           await releaseScorerLock();
           render();
+          if (typeof syncWakeLockUI === 'function') syncWakeLockUI();
           showToast('Match completed!');
         } else if (form.id === 'wicket-form') {
           var fdW = new FormData(form);
           var wm = getActiveMatch();
+          if (!wm || !isAdmin()) return;
+          if (isLockedByOtherDevice()) { showToast('Another admin is scoring live — tap Take Over first', true); return; }
           var wInn = wm.innings[wm.currentInnings];
           var bowlerName = wInn.bowlers[wInn.bowlerIdx] ? wInn.bowlers[wInn.bowlerIdx].name : '';
           var kind = fdW.get('kind');
+          var deliveryType = fdW.get('deliveryType') || 'legal';
+          var crossed = Boolean(fdW.get('crossed'));
           var fielder = cleanName(fdW.get('fielder'));
           var dismissalText = kind;
           if (kind === 'Bowled') dismissalText = 'b ' + bowlerName;
@@ -4091,21 +4689,27 @@
           else if (kind === 'Stumped') dismissalText = (fielder ? 'st ' + fielder + ' ' : 'st ') + 'b ' + bowlerName;
           else if (kind === 'Run Out') dismissalText = fielder ? 'run out (' + fielder + ')' : 'run out';
           else if (kind === 'Hit Wicket') dismissalText = 'hit wicket b ' + bowlerName;
+          else if (kind === 'Obstructing the Field') dismissalText = 'obstructing the field';
+          else if (kind === 'Retired Out') dismissalText = 'retired out';
+          else if (kind === 'Retired Hurt') dismissalText = 'retired hurt';
 
           var newBat = cleanName(fdW.get('newBatter'));
           var isLast = kind !== 'Retired Hurt' && (wInn.wickets + 1) >= (wm.wicketsLimit || 10);
-          if (!newBat && !isLast) {
+          if (!newBat && !isLast && !wm.lastBatterStands) {
             showToast('Select or add the next batter', true);
             return;
           }
           closeModal();
           scoreBall('wicket', Number(fdW.get('runs')), {
             kind: kind,
+            deliveryType: deliveryType,
+            crossed: crossed,
             outRole: fdW.get('outRole'),
             dismissalText: dismissalText,
             newBatter: newBat
           });
         } else if (form.id === 'late-bowler-form') {
+          if (isLockedByOtherDevice()) { showToast('Another admin is scoring live — tap Take Over first', true); return; }
           var bName = cleanName(document.getElementById('late-bowler-name').value);
           var mB = getActiveMatch();
           if (mB && bName) {
@@ -4119,6 +4723,7 @@
             showToast(bName + ' added to squad & bowling');
           }
         } else if (form.id === 'rename-form') {
+          if (isLockedByOtherDevice()) { showToast('Another admin is scoring live — tap Take Over first', true); return; }
           var newName = cleanName(new FormData(form).get('newName'));
           var mR = getActiveMatch();
           if (mR && newName) {
@@ -4153,6 +4758,64 @@
         }
       });
 
+      /* Screen Wake Lock API (keeps scorer screen awake during live play) */
+      var wakeSentinel = null;
+      var wakeDesired = false;
+
+      function syncWakeLockUI() {
+        var btn = document.getElementById('wake-lock-btn');
+        if (!btn) return;
+        var supported = typeof navigator !== 'undefined' && navigator.wakeLock && typeof navigator.wakeLock.request === 'function';
+        var show = supported && isAdmin() && state.currentTab === 'live';
+        btn.style.display = show ? 'inline-flex' : 'none';
+        btn.classList.toggle('wake-btn-active', Boolean(wakeSentinel));
+        btn.title = wakeSentinel ? 'Screen Awake On (Tap to Release)' : 'Keep Screen Awake';
+        var mAct = getActiveMatch();
+        if ((!show || !mAct || mAct.status !== 'live') && wakeSentinel) {
+          wakeDesired = false;
+          try { wakeSentinel.release(); } catch (e) {}
+          wakeSentinel = null;
+          btn.classList.remove('wake-btn-active');
+        }
+      }
+
+      async function acquireWakeLock() {
+        if (!navigator.wakeLock || typeof navigator.wakeLock.request !== 'function') return false;
+        try {
+          wakeSentinel = await navigator.wakeLock.request('screen');
+          wakeSentinel.addEventListener('release', function () {
+            wakeSentinel = null;
+            var btn = document.getElementById('wake-lock-btn');
+            if (btn) btn.classList.remove('wake-btn-active');
+          });
+          syncWakeLockUI();
+          return true;
+        } catch (err) {
+          return false;
+        }
+      }
+
+      async function toggleWakeLock() {
+        if (wakeSentinel) {
+          wakeDesired = false;
+          try { await wakeSentinel.release(); } catch (e) {}
+          wakeSentinel = null;
+          syncWakeLockUI();
+          showToast('Screen sleep restored');
+        } else {
+          wakeDesired = true;
+          var ok = await acquireWakeLock();
+          if (ok) showToast('Screen will stay awake');
+          else showToast('Wake Lock not available on this device', true);
+        }
+      }
+
+      document.addEventListener('visibilitychange', function () {
+        if (document.visibilityState === 'visible' && wakeDesired && !wakeSentinel && state.currentTab === 'live') {
+          acquireWakeLock();
+        }
+      });
+
       /* JSON Backup Import */
       document.getElementById('import-json-input').addEventListener('change', function (e) {
         var file = e.target.files[0];
@@ -4170,7 +4833,10 @@
             incomingMatches.map(normalizeMatch).forEach(function (m) {
               if (!m) return;
               if (m.id && seenMatchIds[m.id]) return;
-              if (m.id) seenMatchIds[m.id] = true;
+              if (m.id) {
+                seenMatchIds[m.id] = true;
+                markMatchDirty(m.id);
+              }
               addedMatches.push(m);
             });
             state.matches = addedMatches.concat(state.matches);
@@ -4202,13 +4868,22 @@
       try { applyTheme(localStorage.getItem('tcp_theme_v1') === 'light' ? 'light' : 'dark'); } catch (err) {}
       loadLocal();
       render();
+      syncWakeLockUI();
+      window.__TCP_SYNC_BRIDGE__.onRender(syncWakeLockUI);
       initFirebaseAsync();
+
+      // Register offline-resilient Service Worker (HTTPS / localhost only)
+      if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+        window.addEventListener('load', function () {
+          navigator.serviceWorker.register('./sw.js').catch(function () {});
+        });
+      }
     })();
     </script>
 <script>
   (function () {
-    // Bump this version string whenever deploying changes to external JS files
-    var v = '20261228d';
+    // Bump this version string (and CACHE_NAME in sw.js) when deploying JS changes
+    var v = '20261228e';
     ['stats.js', 'roles.js', 'players-roles.js', 'sync-guard.js', 'batter-fix.js', 'toss.js', 'team-picker.js'].forEach(function (file) {
       var s = document.createElement('script');
       s.src = file + '?v=' + v;

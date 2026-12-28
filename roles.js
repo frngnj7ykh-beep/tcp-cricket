@@ -1,7 +1,7 @@
 /* =========================================================
    TCP Cricket — Super Admin & Admin (Scorer) Roles Add-On
    (Zero MutationObserver, preserves #auth-header-text span,
-    no full-state Firestore reads, XSS-safe)
+    no duplicate onRender hooks, safe error state, Escape/a11y)
    ========================================================= */
 (function () {
   if (window.__TCP_ROLES_LOADED__) return;
@@ -18,6 +18,12 @@
 
   function getBridge() {
     return window.__TCP_SYNC_BRIDGE__ || null;
+  }
+
+  function notifyToast(msg, isErr) {
+    const b = getBridge();
+    if (b && typeof b.toast === 'function') b.toast(msg, Boolean(isErr));
+    else if (typeof window.alert === 'function') window.alert(msg);
   }
 
   // --- 1. Styles ---
@@ -124,8 +130,10 @@
   let currentEmail = '';
   let superAdmins = [];
   let rolesLoaded = false;
+  let rolesError = false;
   let allKnownAdmins = [];
   let rolesUnsub = null;
+  let renderHooked = false;
 
   const norm = (e) => String(e || '').trim().toLowerCase();
 
@@ -144,12 +152,13 @@
   }
 
   function isScorerOnly() {
-    return rolesLoaded && superAdmins.length > 0 && isAppAdmin() && !isSuperAdmin();
+    return rolesLoaded && !rolesError && superAdmins.length > 0 && isAppAdmin() && !isSuperAdmin();
   }
 
   // --- 3. Claim Banner & Role Manager Modal ---
   const banner = document.createElement('div');
   banner.id = 'tcpr-banner';
+  banner.setAttribute('role', 'status');
   banner.innerHTML = `
     <span>👑 No Super Admin set yet. Claim Super Admin for your account?</span>
     <button type="button" class="tcpr-btn" id="tcpr-claim-btn">Claim Super Admin</button>
@@ -158,6 +167,9 @@
 
   const modal = document.createElement('div');
   modal.id = 'tcpr-modal';
+  modal.setAttribute('role', 'dialog');
+  modal.setAttribute('aria-modal', 'true');
+  modal.setAttribute('aria-label', 'TCP Role Manager');
   modal.innerHTML = `
     <div class="tcpr-box">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
@@ -165,7 +177,7 @@
           <div style="font-size:17px;font-weight:800;color:var(--text);">TCP Role Manager</div>
           <div style="font-size:11px;color:var(--muted);">Promote or demote Super Admins</div>
         </div>
-        <button type="button" class="tcpr-btn tcpr-btn-dark" id="tcpr-close">✕</button>
+        <button type="button" class="tcpr-btn tcpr-btn-dark" id="tcpr-close" aria-label="Close">✕</button>
       </div>
       <div class="tcpr-input-row">
         <input class="tcpr-input" id="tcpr-add-email" type="email" placeholder="Add Super Admin email..." />
@@ -180,11 +192,19 @@
   `;
   document.body.appendChild(modal);
 
+  function closeModal() {
+    modal.classList.remove('open');
+  }
+
   // --- 4. Firestore Sync ---
   async function saveSuperAdmins(nextList) {
+    if (!isAppAdmin()) {
+      notifyToast('Admin sign-in required to change roles', true);
+      return;
+    }
     const clean = Array.from(new Set(nextList.map(norm).filter(Boolean)));
     if (!clean.length) {
-      alert('At least one Super Admin is required.');
+      notifyToast('At least one Super Admin is required.', true);
       return;
     }
     try {
@@ -195,8 +215,9 @@
         superAdmins: clean,
         updatedAt: new Date().toISOString()
       }, { merge: true });
+      notifyToast('Roles updated');
     } catch (err) {
-      alert('Could not save roles: ' + (err.message || err));
+      notifyToast('Could not save roles: ' + (err.message || err), true);
     }
   }
 
@@ -259,22 +280,21 @@
   function applyRolesToUI() {
     const loggedInAsAdmin = isAppAdmin();
 
-    if (rolesLoaded && superAdmins.length === 0 && currentEmail && loggedInAsAdmin) {
+    // Never show Claim banner if roles failed to load due to a transient error
+    if (rolesLoaded && !rolesError && superAdmins.length === 0 && currentEmail && loggedInAsAdmin) {
       banner.classList.add('show');
     } else {
       banner.classList.remove('show');
     }
 
-    // Update inner #auth-header-text span ONLY (never wipe #auth-header-btn children)
     const authText = document.getElementById('auth-header-text');
-    if (authText && loggedInAsAdmin && rolesLoaded && superAdmins.length > 0) {
+    if (authText && loggedInAsAdmin && rolesLoaded && !rolesError && superAdmins.length > 0) {
       const targetText = isSuperAdmin() ? 'Super Admin' : 'Scorer';
       if (authText.textContent !== targetText) {
         authText.textContent = targetText;
       }
     }
 
-    // Mount "Access" tile inside More sheet for Super Admins
     let manageBtn = document.getElementById('tcpr-manage-btn');
     if (!manageBtn) {
       const grid = document.getElementById('more-sheet-grid');
@@ -300,7 +320,6 @@
       manageBtn.classList.toggle('show', isSuperAdmin() && loggedInAsAdmin);
     }
 
-    // Enforce Scorer-only UI restrictions
     const scorer = isScorerOnly();
     const adminsTab = document.getElementById('nav-admins');
     if (adminsTab) adminsTab.classList.toggle('tcpr-hidden', scorer);
@@ -309,30 +328,52 @@
     if (!main) return;
     main.querySelectorAll('button').forEach(btn => {
       const action = btn.dataset.action || '';
+      const guard = btn.dataset.roleGuard || '';
       const txt = btn.textContent.trim();
-      if (action === 'confirm-delete' || action === 'do-delete' || action === 'team-delete' || action === 'remove-admin') {
-        btn.classList.toggle('tcpr-hidden', scorer);
-      } else if (/^edit \/ reopen$/i.test(txt)) {
-        btn.classList.toggle('tcpr-hidden', scorer);
-      } else if (['team-new', 'team-edit', 'team-ed-save', 'load-sample-teams'].includes(action)) {
+      if (
+        guard === 'super' ||
+        ['confirm-delete', 'do-delete', 'team-delete', 'remove-admin', 'team-new', 'team-edit', 'team-ed-save', 'load-sample-teams'].includes(action) ||
+        /^edit \/ reopen$/i.test(txt)
+      ) {
         btn.classList.toggle('tcpr-hidden', scorer);
       }
     });
   }
 
+  function onBridgeRender() {
+    const b = getBridge();
+    if (!b) return;
+    const info = b.getInfo();
+    currentEmail = info.user && info.user.email ? norm(info.user.email) : '';
+    applyRolesToUI();
+  }
+
+  // Expose helper for programmatic guard checks in index.html
+  window.TCPRoles = {
+    isSuperAdmin,
+    isScorerOnly,
+    closeModal
+  };
+
   // --- 6. Events & Init ---
   document.getElementById('tcpr-claim-btn').onclick = () => {
     if (currentEmail) saveSuperAdmins([currentEmail]);
   };
-  document.getElementById('tcpr-close').onclick = () => modal.classList.remove('open');
-  modal.addEventListener('click', (e) => { if (e.target === modal) modal.classList.remove('open'); });
+  document.getElementById('tcpr-close').onclick = closeModal;
+  modal.addEventListener('click', (e) => { if (e.target === modal) closeModal(); });
   document.getElementById('tcpr-add-btn').onclick = () => {
     const inp = document.getElementById('tcpr-add-email');
     const email = norm(inp.value);
-    if (!email || !email.includes('@')) return;
+    if (!email || !email.includes('@')) {
+      notifyToast('Enter a valid email address', true);
+      return;
+    }
     inp.value = '';
     saveSuperAdmins([...superAdmins, email]);
   };
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && modal.classList.contains('open')) closeModal();
+  });
 
   function boot() {
     const b = getBridge();
@@ -340,17 +381,20 @@
       if (++bootAttempts < MAX_BOOT_RETRIES) setTimeout(boot, 200);
       return;
     }
-    b.onRender(() => {
-      const info = b.getInfo();
-      currentEmail = info.user && info.user.email ? norm(info.user.email) : '';
-      applyRolesToUI();
-    });
+    if (!renderHooked) {
+      b.onRender(onBridgeRender);
+      if (typeof b.registerOverlay === 'function') {
+        b.registerOverlay('tcpr-modal', closeModal);
+      }
+      renderHooked = true;
+    }
 
     const info = b.getInfo();
     currentEmail = info.user && info.user.email ? norm(info.user.email) : '';
     if (info.db && !rolesUnsub) {
       rolesUnsub = info.db.collection('tcp_cricket').doc('roles').onSnapshot((snap) => {
         rolesLoaded = true;
+        rolesError = false;
         superAdmins = snap.exists && Array.isArray(snap.data().superAdmins)
           ? snap.data().superAdmins.map(norm)
           : [];
@@ -358,6 +402,8 @@
         if (modal.classList.contains('open')) renderModalList();
       }, () => {
         rolesLoaded = true;
+        rolesError = true;
+        applyRolesToUI();
       });
     } else if (!info.enabled && ++bootAttempts < MAX_BOOT_RETRIES) {
       setTimeout(boot, 300);

@@ -1,0 +1,98 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email != null;
+    }
+
+    function email() {
+      return request.auth.token.email.lower();
+    }
+
+    function adminsDoc() {
+      return get(/databases/$(database)/documents/tcp_cricket/admins).data;
+    }
+
+    function rolesDoc() {
+      return get(/databases/$(database)/documents/tcp_cricket/roles).data;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && exists(/databases/$(database)/documents/tcp_cricket/admins) && (
+        (adminsDoc().primaryAdmin is string && adminsDoc().primaryAdmin.lower() == email()) ||
+        (adminsDoc().admins is list && email() in adminsDoc().admins)
+      );
+    }
+
+    function isSuperAdmin() {
+      return isSignedIn() && (
+        (exists(/databases/$(database)/documents/tcp_cricket/roles) &&
+          rolesDoc().superAdmins is list &&
+          email() in rolesDoc().superAdmins) ||
+        (exists(/databases/$(database)/documents/tcp_cricket/admins) &&
+          adminsDoc().primaryAdmin is string &&
+          adminsDoc().primaryAdmin.lower() == email())
+      );
+    }
+
+    // Public read-only live scores & leaderboards; only admins may write
+    match /tcp_cricket/state {
+      allow read: if true;
+      allow write: if isAdmin();
+
+      match /matches/{matchId} {
+        allow read: if true;
+        allow create, update: if isAdmin();
+        allow delete: if isSuperAdmin();
+      }
+    }
+
+    // Master teams — Super Admins manage saved squads (or initial admin)
+    match /tcp_cricket/teams {
+      allow read: if true;
+      allow write: if isSuperAdmin();
+    }
+
+    // Admin list — first signed-in user can claim if missing, otherwise Super Admins only
+    match /tcp_cricket/admins {
+      allow read: if true;
+      allow create: if isSignedIn() && !exists(/databases/$(database)/documents/tcp_cricket/admins);
+      allow update, delete: if isSuperAdmin();
+    }
+
+    // Super Admin roles list
+    match /tcp_cricket/roles {
+      allow read: if true;
+      allow create: if isAdmin() && !exists(/databases/$(database)/documents/tcp_cricket/roles);
+      allow update, delete: if isSuperAdmin();
+    }
+
+    // 1-scorer concurrency lock
+    match /tcp_cricket/admin_lock {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // Player role badges, alias merger rules & master player pool
+    match /tcp_cricket/player_roles {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /tcp_cricket/player_aliases {
+      allow read: if true;
+      allow write: if isSuperAdmin();
+    }
+
+    match /tcp_cricket/player_pool {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // Legacy admins fallback document
+    match /tcp_config/admins {
+      allow read: if true;
+      allow write: if isSuperAdmin();
+    }
+  }
+}

@@ -1,5 +1,6 @@
 /* =========================================================
    TCP Cricket — Standalone 3D Coin Toss Tab with Team Picker
+   (Reduced-motion support, bridge-first teams, safe async)
    ========================================================= */
 (function () {
   if (window.__TCP_TOSS_LOADED__) return;
@@ -7,8 +8,11 @@
 
   const TEAMS_KEY = 'tcp_cricket_teams_v3';
   let savedTeams = [];
+  let teamsFetched = false;
+  let userChangedTeams = false;
   let isTossOpen = false;
   let isFlipping = false;
+  let renderHooked = false;
 
   let teamAVal = 'Team A';
   let teamBVal = 'Team B';
@@ -49,7 +53,7 @@
     .tcptoss-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
     .tcptoss-select, .tcptoss-input {
       width: 100%; background: var(--input); border: 1px solid var(--border-light);
-      border-radius: 10px; padding: 9px 10px; color: var(--text); font-size: 14px;
+      border-radius: 10px; padding: 9px 10px; color: var(--text); font-size: 16px;
       font-weight: 700; outline: none;
     }
     .tcptoss-select:focus, .tcptoss-input:focus { border-color: var(--amber); }
@@ -145,6 +149,12 @@
     .tcptoss-coin.flip-heads { animation: tcptoss-spin-heads 1.65s cubic-bezier(0.2, 0.78, 0.25, 1) forwards; }
     .tcptoss-coin.flip-tails { animation: tcptoss-spin-tails 1.65s cubic-bezier(0.2, 0.78, 0.25, 1) forwards; }
 
+    @media (prefers-reduced-motion: reduce) {
+      .tcptoss-arc.flipping, .tcptoss-shadow.flipping { animation: none !important; }
+      .tcptoss-coin.flip-heads { animation: none !important; transform: rotateX(0deg); }
+      .tcptoss-coin.flip-tails { animation: none !important; transform: rotateX(180deg); }
+    }
+
     .tcptoss-flip-btn {
       width: 100%; padding: 13px; border-radius: 13px; border: none;
       background: linear-gradient(135deg, #facc15, #d97706); color: #1c1917;
@@ -167,7 +177,6 @@
   `;
   document.head.appendChild(style);
 
-  // Build 11 stacked edge layers for realistic 3D coin thickness
   let edgeLayersHtml = '';
   for (let z = -5; z <= 5; z++) {
     edgeLayersHtml += `<div class="tcptoss-edge" style="transform: translateZ(${z}px);"></div>`;
@@ -175,6 +184,7 @@
 
   const view = document.createElement('section');
   view.id = 'tcptoss-view';
+  view.setAttribute('aria-label', '3D Coin Toss');
   view.innerHTML = `
     <div class="tcptoss-card">
       <div class="tcptoss-head">
@@ -189,11 +199,11 @@
           <div class="tcptoss-label">1. Select Teams</div>
           <div class="tcptoss-grid-2">
             <div>
-              <select id="tcptoss-sel-A" class="tcptoss-select"></select>
+              <select id="tcptoss-sel-A" class="tcptoss-select" aria-label="Team A"></select>
               <input id="tcptoss-inp-A" class="tcptoss-input" placeholder="Team 1 Name" style="display:none;" />
             </div>
             <div>
-              <select id="tcptoss-sel-B" class="tcptoss-select"></select>
+              <select id="tcptoss-sel-B" class="tcptoss-select" aria-label="Team B"></select>
               <input id="tcptoss-inp-B" class="tcptoss-input" placeholder="Team 2 Name" style="display:none;" />
             </div>
           </div>
@@ -247,7 +257,6 @@
     }
   }
 
-  // Synthesized realistic metallic coin ping & clink (reuses single AudioContext for iOS safety)
   let coinAudioCtx = null;
   let coinTimers = [];
   function clearCoinTimers() {
@@ -265,17 +274,16 @@
   function getBridge() {
     return window.__TCP_SYNC_BRIDGE__ || null;
   }
+  function prefersReducedMotion() {
+    try { return window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (_) { return false; }
+  }
 
   function playCoinSound(type) {
     try {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (!AudioCtx) return;
-      if (!coinAudioCtx || coinAudioCtx.state === 'closed') {
-        coinAudioCtx = new AudioCtx();
-      }
-      if (coinAudioCtx.state === 'suspended') {
-        coinAudioCtx.resume().catch(() => {});
-      }
+      if (!coinAudioCtx || coinAudioCtx.state === 'closed') coinAudioCtx = new AudioCtx();
+      if (coinAudioCtx.state === 'suspended') coinAudioCtx.resume().catch(() => {});
       const ctx = coinAudioCtx;
       const now = ctx.currentTime;
       const freqs = type === 'launch' ? [2900, 4850, 7100] : [2100, 3600];
@@ -296,17 +304,25 @@
   }
 
   function loadSavedTeams() {
+    const b = getBridge();
+    const fromBridge = b && typeof b.getTeams === 'function' ? b.getTeams() : null;
+    if (Array.isArray(fromBridge) && fromBridge.length) {
+      savedTeams = fromBridge.slice();
+      return;
+    }
     try {
       const local = JSON.parse(localStorage.getItem(TEAMS_KEY) || '[]');
       if (Array.isArray(local) && local.length) savedTeams = local;
     } catch (_) {}
 
-    // Also try fetching from Firebase so non-admin viewers get Saved Teams too
-    if (window.firebase && firebase.apps && firebase.apps.length && firebase.firestore) {
-      firebase.firestore().collection('tcp_cricket').doc('teams').get().then((snap) => {
+    // One-time Firestore fallback only if bridge & localStorage are empty
+    const db = b && b.getInfo ? b.getInfo().db : null;
+    if (!savedTeams.length && db && !teamsFetched) {
+      teamsFetched = true;
+      db.collection('tcp_cricket').doc('teams').get().then((snap) => {
         if (snap.exists && Array.isArray(snap.data().teams) && snap.data().teams.length) {
           savedTeams = snap.data().teams;
-          if (isTossOpen) populateTeamDropdowns();
+          if (isTossOpen && !userChangedTeams) populateTeamDropdowns();
         }
       }).catch(() => {});
     }
@@ -323,9 +339,12 @@
       let html = savedTeams.map(t =>
         `<option value="${esc(t.id)}" ${!isCustom && t.id === selectedId ? 'selected' : ''}>${esc(t.name)}</option>`
       ).join('');
-      html += `<option value="__CUSTOM__" ${isCustom || !savedTeams.length ? 'selected' : ''}>✏️ Custom team...</option>`;
+      html += `<option value="__CUSTOM__" ${isCustom || !savedTeams.length ? 'selected' : ''}>Custom team...</option>`;
       return html;
     }
+
+    if (teamAId && !savedTeams.some(t => t.id === teamAId)) teamAId = '';
+    if (teamBId && !savedTeams.some(t => t.id === teamBId)) teamBId = '';
 
     if (savedTeams.length && !teamAId && !customA) {
       teamAId = savedTeams[0].id;
@@ -388,16 +407,18 @@
     mountView();
     loadSavedTeams();
     isTossOpen = true;
-    const sheet = document.getElementById('more-sheet-backdrop');
-    if (sheet) sheet.classList.remove('open');
-    const main = document.getElementById('app-main');
-    if (main) main.style.display = 'none';
-    const pickerView = document.getElementById('tcppick-view');
-    if (pickerView) pickerView.classList.remove('open');
-    const pickerTab = document.getElementById('nav-picker');
-    if (pickerTab) pickerTab.classList.remove('active');
+    const b = getBridge();
+    if (b && typeof b.openView === 'function') {
+      b.openView('toss');
+    } else {
+      const sheet = document.getElementById('more-sheet-backdrop');
+      if (sheet) sheet.classList.remove('open');
+      const main = document.getElementById('app-main');
+      if (main) main.style.display = 'none';
+      const pickerView = document.getElementById('tcppick-view');
+      if (pickerView) pickerView.classList.remove('open');
+    }
     view.classList.add('open');
-
     syncTossActive();
     populateTeamDropdowns();
     scrollTopSafe();
@@ -416,31 +437,41 @@
 
   function applyToNewMatch(winnerSide, decision) {
     closeTossTab();
+    const b = getBridge();
+    const tA = !customA && teamAId ? savedTeams.find(t => t.id === teamAId) : null;
+    const tB = !customB && teamBId ? savedTeams.find(t => t.id === teamBId) : null;
+    if (b && typeof b.loadSetupTeams === 'function') {
+      b.loadSetupTeams({
+        teamA: tA ? tA.name : teamAVal,
+        playersA: tA && Array.isArray(tA.players) ? tA.players.slice() : null,
+        teamB: tB ? tB.name : teamBVal,
+        playersB: tB && Array.isArray(tB.players) ? tB.players.slice() : null,
+        tossWinner: winnerSide,
+        tossDecision: decision
+      });
+      return;
+    }
+
     const setupTab = document.getElementById('nav-setup');
     if (!setupTab || setupTab.classList.contains('hidden')) return;
     setupTab.click();
-
     setTimeout(() => {
-      // Load Team A & Team B (saved squad or custom name)
-      if (!customA && teamAId) {
+      if (tA) {
         const sA = document.querySelector('select[data-setup-load-team="A"]');
         if (sA) { sA.value = teamAId; sA.dispatchEvent(new Event('change', { bubbles: true })); }
       } else {
         const iA = document.querySelector('input[data-setup-field="teamA"]');
         if (iA) { iA.value = teamAVal; iA.dispatchEvent(new Event('input', { bubbles: true })); }
       }
-
-      if (!customB && teamBId) {
+      if (tB) {
         const sB = document.querySelector('select[data-setup-load-team="B"]');
         if (sB) { sB.value = teamBId; sB.dispatchEvent(new Event('change', { bubbles: true })); }
       } else {
         const iB = document.querySelector('input[data-setup-field="teamB"]');
         if (iB) { iB.value = teamBVal; iB.dispatchEvent(new Event('input', { bubbles: true })); }
       }
-
       const winSel = document.querySelector('select[data-setup-field="tossWinner"]');
       if (winSel) { winSel.value = winnerSide; winSel.dispatchEvent(new Event('change', { bubbles: true })); }
-
       const decSel = document.querySelector('select[data-setup-field="tossDecision"]');
       if (decSel) { decSel.value = decision; decSel.dispatchEvent(new Event('change', { bubbles: true })); }
     }, 80);
@@ -473,7 +504,7 @@
       document.getElementById('tcptoss-choose-bowl').onclick = () => { lastDecision = 'bowl'; renderResultCard(); };
     } else {
       const decLabel = lastDecision === 'bat' ? 'Bat First' : 'Bowl First';
-      const waText = `🪙 *TCP Official Toss Update*\n*${teamAVal}* vs *${teamBVal}*\n\n🏆 *${winnerName}* won the toss (${lastOutcome.toUpperCase()}) and elected to *${lastDecision === 'bat' ? 'Bat First' : 'Bowl First'}*!`;
+      const waText = `🪙 *TCP Official Toss Update*\n*${teamAVal}* vs *${teamBVal}*\n\n🏆 *${winnerName}* won the toss (${lastOutcome.toUpperCase()}) and elected to *${decLabel}*!`;
       const waUrl = 'https://wa.me/?text=' + encodeURIComponent(waText);
 
       resWrap.innerHTML = `
@@ -508,9 +539,9 @@
     };
   }
 
-  // Event Listeners inside Toss View
   view.addEventListener('change', (e) => {
     const id = e.target.id;
+    userChangedTeams = true;
     if (id === 'tcptoss-sel-A') {
       if (e.target.value === '__CUSTOM__') {
         customA = true; teamAId = '';
@@ -539,6 +570,7 @@
   });
 
   view.addEventListener('input', (e) => {
+    userChangedTeams = true;
     if (e.target.id === 'tcptoss-inp-A') {
       teamAVal = e.target.value.trim() || 'Team A';
       syncCallerButtons();
@@ -580,10 +612,13 @@
       document.getElementById('tcptoss-shadow').classList.add('flipping');
       document.getElementById('tcptoss-coin').classList.add(outcome === 'heads' ? 'flip-heads' : 'flip-tails');
 
-      coinTimers.push(setTimeout(() => {
-        playCoinSound('land');
-        try { if (navigator.vibrate) navigator.vibrate([18, 40, 12]); } catch (_) {}
-      }, 1220));
+      const reduced = prefersReducedMotion();
+      if (!reduced) {
+        coinTimers.push(setTimeout(() => {
+          playCoinSound('land');
+          try { if (navigator.vibrate) navigator.vibrate([18, 40, 12]); } catch (_) {}
+        }, 1220));
+      }
 
       coinTimers.push(setTimeout(() => {
         isFlipping = false;
@@ -593,11 +628,10 @@
         btn.style.display = 'none';
         resWrap.style.display = 'block';
         renderResultCard();
-      }, 1680));
+      }, reduced ? 120 : 1680));
     }
   });
 
-  // Inject standalone "Coin Toss" tile inside the More sheet
   function injectTossNav() {
     mountView();
     const grid = document.getElementById('more-sheet-grid');
@@ -619,9 +653,7 @@
       else grid.appendChild(btn);
     }
 
-    if (isTossOpen) {
-      syncTossActive();
-    }
+    if (isTossOpen) syncTossActive();
   }
 
   document.addEventListener('click', (e) => {
@@ -635,7 +667,13 @@
   (function hookTossMount(tries) {
     const b = getBridge();
     if (b && typeof b.onRender === 'function') {
-      b.onRender(injectTossNav);
+      if (!renderHooked) {
+        b.onRender(injectTossNav);
+        if (typeof b.registerView === 'function') {
+          b.registerView('toss', closeTossTab);
+        }
+        renderHooked = true;
+      }
       injectTossNav();
     } else if (tries < 25) {
       setTimeout(() => hookTossMount(tries + 1), 200);

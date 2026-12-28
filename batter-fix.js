@@ -1,7 +1,7 @@
 /* =========================================================
    TCP Cricket — Hand Over Bat, Batter Change & Full Squad
-   (Zero MutationObserver, sync-bridge aware, XSS-safe,
-    real admin check, undo snapshot, no out-batter corruption)
+   (Zero MutationObserver, sync-bridge & lock aware, XSS-safe,
+    real admin check, undo snapshot, Escape/ARIA)
    ========================================================= */
 (function () {
   if (window.__TCP_BATTER_FIX_LOADED__) return;
@@ -11,6 +11,7 @@
   const TEAMS_KEY = 'tcp_cricket_teams_v3';
   const MAX_BOOT_RETRIES = 25;
   let bootAttempts = 0;
+  let renderHooked = false;
 
   function esc(str) {
     return String(str == null ? '' : str)
@@ -26,6 +27,15 @@
     const b = getBridge();
     if (b && typeof b.getInfo === 'function') return Boolean(b.getInfo().isAdminUI);
     return false;
+  }
+
+  function isLockedByOther() {
+    return Boolean(window.TCPSyncGuard && typeof window.TCPSyncGuard.isLockedByOther === 'function' && window.TCPSyncGuard.isLockedByOther());
+  }
+
+  function notifyToast(msg, isErr) {
+    const b = getBridge();
+    if (b && typeof b.toast === 'function') b.toast(msg, Boolean(isErr));
   }
 
   const style = document.createElement('style');
@@ -67,11 +77,21 @@
 
   const modal = document.createElement('div');
   modal.id = 'tcpbf-modal';
-  modal.innerHTML = `<div class="tcpbf-box"><div class="tcpbf-head"><span id="tcpbf-title">Change Batter</span><button type="button" class="tcpbf-close" id="tcpbf-close">✕</button></div><div class="tcpbf-body" id="tcpbf-body"></div></div>`;
+  modal.setAttribute('role', 'dialog');
+  modal.setAttribute('aria-modal', 'true');
+  modal.setAttribute('aria-label', 'Change Batter');
+  modal.innerHTML = `<div class="tcpbf-box"><div class="tcpbf-head"><span id="tcpbf-title">Change Batter</span><button type="button" class="tcpbf-close" id="tcpbf-close" aria-label="Close">✕</button></div><div class="tcpbf-body" id="tcpbf-body"></div></div>`;
   document.body.appendChild(modal);
 
-  document.getElementById('tcpbf-close').onclick = () => modal.classList.remove('open');
-  modal.addEventListener('click', (e) => { if (e.target === modal) modal.classList.remove('open'); });
+  function closeModal() {
+    modal.classList.remove('open');
+  }
+
+  document.getElementById('tcpbf-close').onclick = closeModal;
+  modal.addEventListener('click', (e) => { if (e.target === modal) closeModal(); });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && modal.classList.contains('open')) closeModal();
+  });
 
   function readState() {
     const b = getBridge();
@@ -113,16 +133,18 @@
       await b.applyExternalMatchUpdate(data.matches || [], data.activeMatchId || null, toastMsg ? { toast: toastMsg } : undefined);
       return;
     }
-    // Fallback only if bridge unavailable
     const now = Date.now();
     const active = (data.matches || []).find(m => m.id === data.activeMatchId) || (data.matches || [])[0];
     if (active) active.updatedAt = now;
     try { localStorage.setItem(STATE_KEY, JSON.stringify(data)); } catch (_) {}
   }
 
-  // --- Mode 1: Quick "Hand Over Bat" (Retire Outgoing + Pick Incoming in 1 screen) ---
   function openHandOverModal(selectedRole) {
     if (!isAdminUI()) return;
+    if (isLockedByOther()) {
+      notifyToast('Another admin is scoring live — tap Take Over first', true);
+      return;
+    }
     const role = selectedRole || 'striker';
     const data = readState();
     const m = (data.matches || []).find(x => x.id === data.activeMatchId) || (data.matches || [])[0];
@@ -181,9 +203,12 @@
     modal.classList.add('open');
   }
 
-  // --- Mode 2: Fix Wrong Batter ("Change" button next to batter name) ---
   function openBatterPicker(role) {
     if (!isAdminUI()) return;
+    if (isLockedByOther()) {
+      notifyToast('Another admin is scoring live — tap Take Over first', true);
+      return;
+    }
     const data = readState();
     const m = (data.matches || []).find(x => x.id === data.activeMatchId) || (data.matches || [])[0];
     if (!m || m.status !== 'live') return;
@@ -242,6 +267,10 @@
 
   async function selectBatter(role, playerName, retireOutgoing) {
     if (!isAdminUI()) return;
+    if (isLockedByOther()) {
+      notifyToast('Another admin is scoring live — tap Take Over first', true);
+      return;
+    }
     const data = readState();
     const m = (data.matches || []).find(x => x.id === data.activeMatchId) || (data.matches || [])[0];
     if (!m || m.status !== 'live') return;
@@ -249,25 +278,29 @@
     const clean = String(playerName || '').replace(/\s+/g, ' ').trim();
     if (!clean) return;
 
+    const outIdx = role === 'nonstriker' ? inn.nonStrikerIdx : inn.strikerIdx;
     const otherIdx = role === 'nonstriker' ? inn.strikerIdx : inn.nonStrikerIdx;
     const otherName = inn.batters[otherIdx] ? inn.batters[otherIdx].name.toLowerCase() : '';
+    const outName = inn.batters[outIdx] ? inn.batters[outIdx].name.toLowerCase() : '';
     if (clean.toLowerCase() === otherName) return;
+    if (retireOutgoing && clean.toLowerCase() === outName) return;
 
-    // Block resurrecting an already-dismissed batter (prevents wicket/FOW mismatch)
     let exIdx = inn.batters.findIndex(b => b.name.toLowerCase() === clean.toLowerCase());
     if (exIdx >= 0 && inn.batters[exIdx].out && !inn.batters[exIdx].retiredHurt) {
       return;
     }
 
-    // Record undo snapshot so Hand Over Bat / Change Batter can be undone cleanly
+    if (window.TCPSyncGuard && typeof window.TCPSyncGuard.claimLock === 'function') {
+      window.TCPSyncGuard.claimLock(false);
+    }
+
     const bridge = getBridge();
     if (bridge && typeof bridge.pushUndoSnapshot === 'function') {
       bridge.pushUndoSnapshot(inn);
     }
 
     if (retireOutgoing) {
-      const outIdx = role === 'nonstriker' ? inn.nonStrikerIdx : inn.strikerIdx;
-      if (inn.batters[outIdx]) {
+      if (inn.batters[outIdx] && !inn.batters[outIdx].out) {
         inn.batters[outIdx].out = true;
         inn.batters[outIdx].retiredHurt = true;
         inn.batters[outIdx].dismissal = 'retired (not out)';
@@ -294,14 +327,14 @@
     if (role === 'nonstriker') inn.nonStrikerIdx = exIdx;
     else inn.strikerIdx = exIdx;
 
-    modal.classList.remove('open');
+    closeModal();
     await saveState(data, retireOutgoing ? `${clean} in (previous batter retired)` : `Batter changed to ${clean}`);
   }
 
   function injectButtons() {
     if (!isAdminUI()) return;
     const keypad = document.querySelector('.keypad-card');
-    if (!keypad) return; // Only show while match is LIVE
+    if (!keypad) return;
 
     ['striker', 'nonstriker'].forEach(role => {
       const nameBtn = document.querySelector(`[data-action="rename-player"][data-role="${role}"]`);
@@ -330,7 +363,13 @@
   function boot() {
     const b = getBridge();
     if (b && typeof b.onRender === 'function') {
-      b.onRender(injectButtons);
+      if (!renderHooked) {
+        b.onRender(injectButtons);
+        if (typeof b.registerOverlay === 'function') {
+          b.registerOverlay('tcpbf-modal', closeModal);
+        }
+        renderHooked = true;
+      }
       injectButtons();
       return;
     }

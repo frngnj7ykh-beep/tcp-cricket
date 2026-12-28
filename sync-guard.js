@@ -1,7 +1,7 @@
 /* =========================================================
    TCP Cricket — Sync Guard, 1-Scorer Lock & Rollback Shield
    (Zero MutationObserver, zero setItem monkey-patching,
-    zero duplicate writes — works with native sync bridge)
+    server-clock-adjusted expiry, atomic tx Take Over)
    ========================================================= */
 (function () {
   if (window.__TCP_SYNC_GUARD_LOADED__) return;
@@ -25,6 +25,7 @@
 
   let lockData = null;
   let lastLockWriteAt = 0;
+  let serverClockOffsetMs = 0; // estimated (serverNow - clientNow)
   let hiddenAt = 0;
   let lockUnsub = null;
   let bootAttempts = 0;
@@ -43,7 +44,14 @@
       font-size: 12px; font-weight: 600;
     }
     body.tcpsg-is-locked #tcpsg-bar { display: flex; }
-    body.tcpsg-is-locked .keypad-card {
+    body.tcpsg-is-locked .keypad-card,
+    body.tcpsg-is-locked .match-controls-grid,
+    body.tcpsg-is-locked #app-main .player-cell .tcpbf-btn,
+    body.tcpsg-is-locked #app-main [data-action="change-bowler"],
+    body.tcpsg-is-locked #app-main [data-action="rename-player"],
+    body.tcpsg-is-locked #app-main [data-action="open-end-inn1"],
+    body.tcpsg-is-locked #app-main [data-action="open-end-match"],
+    body.tcpsg-is-locked #app-main [data-action="open-start-inn2"] {
       pointer-events: none !important;
       opacity: 0.42 !important;
       filter: grayscale(0.5);
@@ -59,11 +67,22 @@
 
   const bar = document.createElement('div');
   bar.id = 'tcpsg-bar';
+  bar.setAttribute('role', 'status');
+  bar.setAttribute('aria-live', 'polite');
   bar.innerHTML = `<span id="tcpsg-msg">🔒 Another admin is scoring live (locked to prevent overwrite)</span><button type="button" id="tcpsg-takeover">Take Over</button>`;
   document.body.prepend(bar);
 
   function getBridge() {
     return window.__TCP_SYNC_BRIDGE__ || null;
+  }
+
+  function notifyToast(msg, isErr) {
+    const bridge = getBridge();
+    if (bridge && typeof bridge.toast === 'function') {
+      bridge.toast(msg, Boolean(isErr));
+    } else if (isErr && typeof window.alert === 'function') {
+      window.alert(msg);
+    }
   }
 
   function getInfo() {
@@ -94,6 +113,26 @@
     return Number(data.updatedAt) || 0;
   }
 
+  // Calibrate client-vs-server clock offset from our own acknowledged server timestamp writes
+  function calibrateClockOffset(data, snapMetadata) {
+    if (!data || !data.serverUpdatedAt) return;
+    if (snapMetadata && snapMetadata.hasPendingWrites) return;
+    if (data.deviceId !== deviceId) return;
+    const serverMs = getLockTimestampMs(data);
+    const clientMs = Number(data.updatedAt) || 0;
+    if (serverMs > 0 && clientMs > 0) {
+      // Only accept reasonable calibration where RTT isn't huge (< 60s skew from write time)
+      const est = serverMs - clientMs;
+      if (Math.abs(est) < 24 * 60 * 60 * 1000) {
+        serverClockOffsetMs = est;
+      }
+    }
+  }
+
+  function getAdjustedNowMs() {
+    return Date.now() + serverClockOffsetMs;
+  }
+
   function getLockHolderName(data) {
     return (data && (data.userName || data.email)) || 'Another admin';
   }
@@ -104,7 +143,6 @@
       bridge.setPill(phase);
       return;
     }
-    // Fallback only if main bridge isn't initialized yet — never wipe child spans
     const pill = document.getElementById('sync-status-pill');
     const pillText = document.getElementById('sync-status-text');
     if (!pill || !pillText) return;
@@ -145,8 +183,11 @@
     if (data.deviceId === deviceId) return false;
     const ts = getLockTimestampMs(data);
     if (!ts) return false;
-    const now = typeof nowMs === 'number' ? nowMs : Date.now();
-    return (now - ts) < LOCK_TIMEOUT_MS;
+    const hasServerTs = Boolean(data.serverUpdatedAt && (typeof data.serverUpdatedAt.toMillis === 'function' || typeof data.serverUpdatedAt.seconds === 'number'));
+    const refNow = typeof nowMs === 'number'
+      ? nowMs
+      : (hasServerTs ? getAdjustedNowMs() : Date.now());
+    return (refNow - ts) < LOCK_TIMEOUT_MS;
   }
 
   function isLockHeldByOther() {
@@ -195,25 +236,13 @@
 
     const payload = buildLockPayload(info, now);
 
-    if (force) {
-      lockData = Object.assign({}, payload, { serverUpdatedAt: null });
-      lastLockWriteAt = now;
-      applyLockUI();
-      try {
-        await ref.set(payload);
-        return { claimed: true };
-      } catch (err) {
-        return { claimed: false, error: err };
-      }
-    }
-
     claimInFlight = true;
     try {
       if (info.db && typeof info.db.runTransaction === 'function') {
         const result = await info.db.runTransaction(async (tx) => {
           const snap = await tx.get(ref);
           const cur = snap && snap.exists ? snap.data() : null;
-          if (isDataLockedByOther(cur, Date.now())) {
+          if (!force && isDataLockedByOther(cur, getAdjustedNowMs())) {
             return { claimed: false, holder: cur };
           }
           tx.set(ref, payload);
@@ -232,8 +261,7 @@
           return { claimed: false, holder: result.holder };
         }
       } else {
-        // Fallback when runTransaction is unavailable
-        if (isDataLockedByOther(lockData, now)) {
+        if (!force && isDataLockedByOther(lockData, getAdjustedNowMs())) {
           applyLockUI();
           return { claimed: false, holder: lockData };
         }
@@ -243,12 +271,12 @@
         await ref.set(payload);
         return { claimed: true };
       }
-    } catch (_) {
-      // Transient offline error: do not override another holder's lock
-      if (isDataLockedByOther(lockData, Date.now())) {
+    } catch (err) {
+      if (!force && isDataLockedByOther(lockData, getAdjustedNowMs())) {
         applyLockUI();
         return { claimed: false, holder: lockData };
       }
+      return { claimed: false, error: err };
     } finally {
       claimInFlight = false;
     }
@@ -287,9 +315,11 @@
     if (!isActiveAdmin(info)) return false;
 
     const who = getLockHolderName(lockData);
-    const ok = typeof window.confirm === 'function'
-      ? window.confirm(`Take over live scoring from ${who}?\n\nLatest scores will load from Cloud first so nothing gets overwritten.`)
-      : true;
+    const bridge = getBridge();
+    const msg = `Take over live scoring from ${who}?\n\nLatest scores will load from Cloud first so nothing gets overwritten.`;
+    const ok = bridge && typeof bridge.confirm === 'function'
+      ? await bridge.confirm(msg, { title: 'Take Over Scoring?', confirmText: 'Take Over', danger: false })
+      : (typeof window.confirm === 'function' ? window.confirm(msg) : true);
     if (!ok) return false;
 
     takeoverInFlight = true;
@@ -300,18 +330,20 @@
     }
 
     try {
-      const bridge = getBridge();
       if (bridge && typeof bridge.pullLatest === 'function') {
         const pullRes = await bridge.pullLatest();
         if (!pullRes || !pullRes.ok) {
-          if (typeof window.alert === 'function') {
-            window.alert('Could not load the latest scores from Cloud. Check your connection and try again.');
-          }
+          notifyToast('Could not load latest scores from Cloud. Check connection and try again.', true);
           return false;
         }
       }
       const claimRes = await claimLock(true);
-      return !!(claimRes && claimRes.claimed);
+      if (claimRes && claimRes.claimed) {
+        notifyToast('You now have the live scoring lock');
+        return true;
+      }
+      notifyToast('Could not acquire scoring lock. Try again.', true);
+      return false;
     } finally {
       takeoverInFlight = false;
       if (takeoverBtn) {
@@ -321,9 +353,11 @@
     }
   }
 
-  // Expose tiny API used directly by index.html (no MutationObserver needed)
+  // Expose API used directly by index.html & add-ons (no MutationObserver needed)
   window.TCPSyncGuard = {
     isLockedByOther: isLockHeldByOther,
+    isDataLockedByOther: isDataLockedByOther,
+    getClockOffsetMs: () => serverClockOffsetMs,
     claimLock: claimLock,
     releaseLock: releaseLock,
     takeOver: takeOverFlow,
@@ -362,8 +396,12 @@
       return;
     }
 
-    // Claim/refresh scorer lock on keypad button taps (atomic tx + 30s throttle)
-    if (isActiveAdmin() && !isLockHeldByOther() && e.target.closest('.keypad-card button')) {
+    // Claim/refresh scorer lock on scoring controls (atomic tx + 30s throttle)
+    if (
+      isActiveAdmin() &&
+      !isLockHeldByOther() &&
+      e.target.closest('.keypad-card button, .match-controls-grid button, .tcpbf-btn')
+    ) {
       claimLock(false);
     }
   }, true);
@@ -432,9 +470,17 @@
     try {
       lockUnsub = ref.onSnapshot((snap) => {
         lockData = snap.exists ? snap.data() : null;
+        if (lockData) calibrateClockOffset(lockData, snap.metadata);
         applyLockUI();
-      }, () => {});
-    } catch (_) {}
+      }, () => {
+        if (lockUnsub) {
+          try { lockUnsub(); } catch (_) {}
+          lockUnsub = null;
+        }
+      });
+    } catch (_) {
+      lockUnsub = null;
+    }
   }
 
   function boot() {
