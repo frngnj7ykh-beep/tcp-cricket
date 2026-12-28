@@ -170,6 +170,9 @@
       border: 1px solid var(--border); flex-shrink: 0;
     }
     .theme-toggle-btn svg { width: 15px; height: 15px; }
+    @keyframes tcpSpin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+    .refresh-btn.spinning svg { animation: tcpSpin 0.65s linear infinite; }
+    .refresh-btn.spinning { border-color: var(--emerald-border); color: var(--emerald-bright); }
     .auth-pill-btn {
       display: inline-flex; align-items: center; gap: 5px;
       padding: 6px 11px; border-radius: 999px; font-size: 11px; font-weight: 800;
@@ -180,15 +183,16 @@
     .auth-pill-preview { background: var(--amber-bg); color: var(--amber-bright); border: 1px solid var(--amber-border); }
     @media (max-width: 440px) {
       .header-inner { padding: 8px 10px; }
+      .header-actions { gap: 4px; }
       .brand-icon { width: 32px; height: 32px; }
-      .brand-btn { gap: 8px; }
+      .brand-btn { gap: 7px; }
       .brand-top-row { flex-direction: column; align-items: flex-start; gap: 3px; }
-      .brand-title { font-size: 14.5px; }
+      .brand-title { font-size: 14px; }
       .brand-sub { display: none; }
       .sync-pill { padding: 1.5px 6.5px; font-size: 9.5px; }
       .sync-pill::after { display: none; }
       .theme-toggle-btn { width: 30px; height: 30px; }
-      .auth-pill-btn { padding: 5px 10px; font-size: 11px; }
+      .auth-pill-btn { padding: 5px 9px; font-size: 10.5px; }
     }
 
     /* ================= BOTTOM NAVIGATION DOCK ================= */
@@ -684,6 +688,9 @@
           </div>
         </button>
         <div class="header-actions">
+          <button type="button" id="refresh-btn" class="theme-toggle-btn refresh-btn" data-action="refresh-scores" title="Refresh Live Score" aria-label="Refresh Live Score">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"></path><polyline points="21 3 21 9 15 9"></polyline></svg>
+          </button>
           <button type="button" id="theme-toggle-btn" class="theme-toggle-btn" data-action="toggle-theme" title="Toggle Outdoor Sunlight Mode" aria-label="Toggle Outdoor Sunlight Mode">
             <svg id="theme-toggle-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4m11.4-11.4 1.4-1.4"></path></svg>
           </button>
@@ -1253,11 +1260,70 @@
         }
       }
 
-      async function refreshViewerCloudState() {
-        if (state.mode !== 'cloud' || !fb.enabled || !fb.db) return;
+      var stateUnsub = null;
+      var manualRefreshInFlight = false;
+
+      function ensureStateListener() {
+        if (stateUnsub || !fb.enabled || !fb.db) return;
         try {
-          var snap = await fb.db.collection('tcp_cricket').doc('state').get();
-          if (snap.exists) {
+          stateUnsub = fb.db.collection('tcp_cricket').doc('state').onSnapshot(
+            function (snap) {
+              // Ignore our own pending local write echoing back from Firestore cache
+              if (snap.metadata && snap.metadata.hasPendingWrites) {
+                return;
+              }
+              if (state.mode !== 'cloud') state.mode = 'cloud';
+              if (snap.exists) {
+                var d = snap.data() || {};
+                var cldInfo = getProgressInfo(d);
+                var locInfo = getProgressInfo({
+                  matches: state.matches,
+                  activeMatchId: state.activeMatchId,
+                  updatedAt: syncMeta.lastLocalUpdatedAt
+                });
+                // Rollback shield: ignore stale snapshot while unsaved local balls are pending
+                if (hasRealAdminRights() && (syncMeta.dirty || syncMeta.saving) && locInfo.updatedAt >= cldInfo.updatedAt) {
+                  return;
+                }
+                applyRemoteState(d, false);
+              }
+              if (state.syncState !== 'saving' && state.syncState !== 'saved') {
+                setSyncState('cloud');
+              }
+              render();
+            },
+            function () {
+              // Clear handle so Refresh / resume / online can re-attach cleanly
+              if (stateUnsub) {
+                try { stateUnsub(); } catch (e) {}
+                stateUnsub = null;
+              }
+              state.mode = 'local';
+              setSyncState('local');
+              render();
+            }
+          );
+        } catch (err) {
+          stateUnsub = null;
+        }
+      }
+
+      async function fetchCloudStateSnap() {
+        var ref = fb.db.collection('tcp_cricket').doc('state');
+        try {
+          return await ref.get({ source: 'server' });
+        } catch (srcErr) {
+          return await ref.get();
+        }
+      }
+
+      async function refreshViewerCloudState() {
+        if (!fb.enabled || !fb.db) return { ok: false };
+        try {
+          var snap = await fetchCloudStateSnap();
+          state.mode = 'cloud';
+          ensureStateListener();
+          if (snap && snap.exists) {
             var cloud = snap.data() || {};
             var locInfo = getProgressInfo({
               matches: state.matches,
@@ -1270,24 +1336,21 @@
             }
           }
           if (state.syncState !== 'saving' && state.syncState !== 'saved') setSyncState('cloud');
+          return { ok: true };
         } catch (err) {
-          if (state.syncState !== 'saving' && state.syncState !== 'saved') setSyncState('cloud');
+          if (state.mode === 'cloud' && state.syncState !== 'saving' && state.syncState !== 'saved') setSyncState('cloud');
+          return { ok: false, error: err };
         }
       }
 
       async function forcePullCloudState() {
-        if (state.mode !== 'cloud' || !fb.enabled || !fb.db) {
+        if (!fb.enabled || !fb.db) {
           return { ok: true, applied: false };
         }
         try {
-          var ref = fb.db.collection('tcp_cricket').doc('state');
-          var snap;
-          try {
-            snap = await ref.get({ source: 'server' });
-          } catch (srcErr) {
-            // Fallback to default get() if server-only source option fails
-            snap = await ref.get();
-          }
+          var snap = await fetchCloudStateSnap();
+          state.mode = 'cloud';
+          ensureStateListener();
           if (snap && snap.exists) {
             applyRemoteState(snap.data() || {}, true);
             setSyncState('cloud');
@@ -1298,6 +1361,45 @@
           return { ok: true, applied: false };
         } catch (err) {
           return { ok: false, error: err };
+        }
+      }
+
+      async function refreshLiveScores() {
+        if (manualRefreshInFlight) return;
+        var btn = document.getElementById('refresh-btn');
+        manualRefreshInFlight = true;
+        if (btn) {
+          btn.classList.add('spinning');
+          btn.disabled = true;
+        }
+        try {
+          if (!fb.enabled || !fb.db) {
+            loadLocal();
+            render();
+            showToast('Local Mode refreshed');
+            return;
+          }
+          if (hasRealAdminRights() && !isLockedByOtherDevice()) {
+            state.mode = 'cloud';
+            ensureStateListener();
+            await reconcileCloudState();
+            showToast('Scores synced ✓');
+          } else {
+            var res = await forcePullCloudState();
+            if (res && res.ok) {
+              showToast('Scores refreshed ✓');
+            } else {
+              showToast('Could not reach Cloud — check signal', true);
+            }
+          }
+        } finally {
+          setTimeout(function () {
+            manualRefreshInFlight = false;
+            if (btn) {
+              btn.classList.remove('spinning');
+              btn.disabled = false;
+            }
+          }, 350);
         }
       }
 
@@ -1524,38 +1626,8 @@
             function () {}
           );
 
-          // 3. Matches State Listener (tcp_cricket/state)
-          fb.db.collection('tcp_cricket').doc('state').onSnapshot(
-            function (snap) {
-              // Ignore our own pending local write echoing back from Firestore cache
-              if (snap.metadata && snap.metadata.hasPendingWrites) {
-                return;
-              }
-              if (snap.exists) {
-                var d = snap.data() || {};
-                var cldInfo = getProgressInfo(d);
-                var locInfo = getProgressInfo({
-                  matches: state.matches,
-                  activeMatchId: state.activeMatchId,
-                  updatedAt: syncMeta.lastLocalUpdatedAt
-                });
-                // Rollback shield: ignore stale snapshot while unsaved local balls are pending
-                if (hasRealAdminRights() && (syncMeta.dirty || syncMeta.saving) && locInfo.updatedAt >= cldInfo.updatedAt) {
-                  return;
-                }
-                applyRemoteState(d, false);
-              }
-              if (state.syncState !== 'saving' && state.syncState !== 'saved') {
-                setSyncState('cloud');
-              }
-              render();
-            },
-            function () {
-              state.mode = 'local';
-              setSyncState('local');
-              render();
-            }
-          );
+          // 3. Matches State Listener (tcp_cricket/state) — recoverable on network blip
+          ensureStateListener();
 
           notifySyncGuard();
         } catch (err) {
@@ -3341,6 +3413,8 @@
         } else if (action === 'close-more') {
           var msClose = document.getElementById('more-sheet-backdrop');
           if (msClose) msClose.classList.remove('open');
+        } else if (action === 'refresh-scores') {
+          await refreshLiveScores();
         } else if (action === 'toggle-theme') {
           var nextLight = !document.body.classList.contains('theme-light');
           applyTheme(nextLight ? 'light' : 'dark');
@@ -4134,7 +4208,7 @@
 <script>
   (function () {
     // Bump this version string whenever deploying changes to external JS files
-    var v = '20261228c';
+    var v = '20261228d';
     ['stats.js', 'roles.js', 'players-roles.js', 'sync-guard.js', 'batter-fix.js', 'toss.js', 'team-picker.js'].forEach(function (file) {
       var s = document.createElement('script');
       s.src = file + '?v=' + v;

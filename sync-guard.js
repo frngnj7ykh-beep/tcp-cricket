@@ -385,13 +385,24 @@
         } else {
           setPillSafe('cloud');
         }
-      } else if (info.mode === 'cloud' && !info.user && hiddenAt && (Date.now() - hiddenAt) > 15000) {
+      } else if (info.enabled && info.db && (!hiddenAt || (Date.now() - hiddenAt) > 2000)) {
         if (bridge && typeof bridge.refreshViewer === 'function') {
           bridge.refreshViewer();
         }
       } else if (info.mode === 'cloud') {
         setPillSafe('cloud');
       }
+    }
+  });
+
+  window.addEventListener('online', () => {
+    const bridge = getBridge();
+    const info = getInfo();
+    if (!info.enabled || !info.db) return;
+    if (isActiveAdmin(info) && !isLockHeldByOther()) {
+      if (bridge && typeof bridge.reconcile === 'function') bridge.reconcile();
+    } else if (bridge && typeof bridge.refreshViewer === 'function') {
+      bridge.refreshViewer();
     }
   });
 
@@ -409,7 +420,7 @@
     const info = getInfo();
     if (isActiveAdmin(info) && !isLockHeldByOther()) {
       if (bridge && typeof bridge.reconcile === 'function') bridge.reconcile();
-    } else if (info.mode === 'cloud' && bridge && typeof bridge.refreshViewer === 'function') {
+    } else if (info.enabled && info.db && bridge && typeof bridge.refreshViewer === 'function') {
       bridge.refreshViewer();
     }
   });
