@@ -13,7 +13,7 @@
     #tcp-stats-overlay {
       position: fixed;
       inset: 0;
-      z-index: 9999;
+      z-index: 35;
       background: var(--bg);
       color: var(--text);
       display: none;
@@ -23,6 +23,7 @@
     #tcp-stats-overlay.open { display: flex; }
 
     .tcps-header {
+      flex-shrink: 0;
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -62,13 +63,17 @@
     }
 
     .tcps-toolbar {
+      flex-shrink: 0;
       display: flex;
       gap: 7px;
       padding: 10px 14px;
       background: var(--card);
       border-bottom: 1px solid var(--border);
       overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+      scrollbar-width: none;
     }
+    .tcps-toolbar::-webkit-scrollbar { display: none; }
     .tcps-tab {
       background: var(--subtle);
       color: var(--muted);
@@ -87,6 +92,7 @@
     }
 
     .tcps-filter-row {
+      flex-shrink: 0;
       display: flex;
       justify-content: space-between;
       align-items: center;
@@ -120,7 +126,7 @@
     .tcps-body {
       flex: 1;
       overflow-y: auto;
-      padding: 12px 14px calc(84px + env(safe-area-inset-bottom, 0px));
+      padding: 12px 14px calc(96px + env(safe-area-inset-bottom, 0px));
     }
 
     .tcps-caps {
@@ -878,32 +884,73 @@
 
   let latestStats = { players: [], matchAwards: [], teams: [], h2h: [] };
 
+  let isStatsOpen = false;
+  let prevActiveTabId = 'nav-live';
+
+  function syncStatsActive() {
+    if (!isStatsOpen) return;
+    document.querySelectorAll('.nav-tab').forEach(t => t.classList.toggle('active', t.id === 'tcp-stats-nav-btn'));
+  }
+
+  function closeStats() {
+    isStatsOpen = false;
+    profileModal.classList.remove('open');
+    overlay.classList.remove('open');
+    const main = document.getElementById('app-main');
+    if (main) main.style.display = '';
+    const statsBtn = document.getElementById('tcp-stats-nav-btn');
+    if (statsBtn) statsBtn.classList.remove('active');
+  }
+
   function closeTopOverlay() {
     if (profileModal.classList.contains('open')) {
       profileModal.classList.remove('open');
       return;
     }
-    overlay.classList.remove('open');
+    closeStats();
+    if (!document.querySelector('.nav-tab.active')) {
+      const restore = document.getElementById(prevActiveTabId) || document.getElementById('nav-live');
+      if (restore) restore.classList.add('active');
+    }
   }
 
   async function openStats() {
+    if (!isStatsOpen) {
+      const curActive = document.querySelector('.nav-tab.active');
+      if (curActive && curActive.id && curActive.id !== 'tcp-stats-nav-btn') {
+        prevActiveTabId = curActive.id;
+      }
+    }
+    const b = getBridge();
+    if (b && typeof b.openView === 'function') {
+      b.openView('stats');
+    } else {
+      const sheet = document.getElementById('more-sheet-backdrop');
+      if (sheet) sheet.classList.remove('open');
+      const main = document.getElementById('app-main');
+      if (main) main.style.display = 'none';
+    }
+    isStatsOpen = true;
     overlay.classList.add('open');
+    syncStatsActive();
     await Promise.all([loadAllMatches(), loadAliasesFromCloud()]);
     render();
   }
 
   function mountNavButton() {
-    if (document.getElementById('tcp-stats-nav-btn')) return;
-    const anchor = document.getElementById('nav-scorecard') || document.getElementById('nav-history');
-    if (!anchor || !anchor.parentElement) return;
+    if (!document.getElementById('tcp-stats-nav-btn')) {
+      const anchor = document.getElementById('nav-scorecard') || document.getElementById('nav-history');
+      if (!anchor || !anchor.parentElement) return;
 
-    const btn = document.createElement('button');
-    btn.id = 'tcp-stats-nav-btn';
-    btn.type = 'button';
-    btn.className = 'nav-tab';
-    btn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"></path><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"></path><path d="M4 22h16"></path><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"></path><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"></path><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"></path></svg><span>Stats</span>';
-    btn.onclick = openStats;
-    anchor.insertAdjacentElement('afterend', btn);
+      const btn = document.createElement('button');
+      btn.id = 'tcp-stats-nav-btn';
+      btn.type = 'button';
+      btn.className = 'nav-tab';
+      btn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"></path><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"></path><path d="M4 22h16"></path><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"></path><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"></path><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"></path></svg><span>Stats</span>';
+      btn.onclick = openStats;
+      anchor.insertAdjacentElement('afterend', btn);
+    }
+    if (isStatsOpen) syncStatsActive();
   }
 
   mountNavButton();
@@ -914,6 +961,9 @@
         b.onRender(mountNavButton);
         if (typeof b.registerOverlay === 'function') {
           b.registerOverlay('tcp-stats-overlay', closeTopOverlay);
+        }
+        if (typeof b.registerView === 'function') {
+          b.registerView('stats', closeStats);
         }
         renderHooked = true;
       }
@@ -1245,7 +1295,10 @@
   }
 
   // --- 7. Events ---
-  document.getElementById('tcps-close').onclick = () => overlay.classList.remove('open');
+  document.getElementById('tcps-close').onclick = () => {
+    profileModal.classList.remove('open');
+    closeTopOverlay();
+  };
   document.getElementById('tcps-refresh').onclick = async () => {
     await Promise.all([loadAllMatches(), loadAliasesFromCloud()]);
     render();

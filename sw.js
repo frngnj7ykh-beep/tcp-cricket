@@ -1,5 +1,5 @@
 /* TCP Cricket — Offline-Resilient Service Worker */
-const CACHE_NAME = 'tcp-cricket-shell-v20261228e';
+const CACHE_NAME = 'tcp-cricket-shell-v20261229a';
 const APP_SHELL = [
   './',
   './index.html',
